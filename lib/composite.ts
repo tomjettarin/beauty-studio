@@ -1,4 +1,6 @@
+import { paintBorder } from "./border"
 import { framedSize, sourcePixel } from "./frame"
+import { healImage } from "./heal"
 import { paintScene } from "./overlay"
 import { applyFinish, identityFinish } from "./finish"
 import { gradePixel } from "./grade"
@@ -16,7 +18,7 @@ import {
   type Point,
 } from "./topology"
 import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
-import { coverageWeight, displacementAt } from "./warp"
+import { coverageWeight, displacementAt, liquifyAt, scaleLiquify } from "./warp"
 
 export type Image = { width: number; height: number; rgba: Uint8ClampedArray }
 
@@ -42,6 +44,7 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
   const size = framedSize(source.width, source.height, recipe.frame)
   const framed = frameImage(source, recipe)
   const coverage = faces.map((face) => coverageWeight(size.width, size.height, face.points, face.person))
+  const brushes = scaleLiquify(recipe.liquify ?? [], size.width, size.height)
   const warped = new Float32Array(size.width * size.height * 3)
   const alpha = new Uint8Array(size.width * size.height)
   for (let y = 0; y < size.height; y++) {
@@ -56,6 +59,9 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
         dx += pull.dx * weight
         dy += pull.dy * weight
       })
+      const brush = liquifyAt(x, y, brushes)
+      dx += brush.dx
+      dy += brush.dy
       const color = sample(framed, x + dx, y + dy)
       const slot = (y * size.width + x) * 3
       warped[slot] = color.r
@@ -103,7 +109,9 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
     out[i * 4 + 3] = alpha[i]
   }
   const finished = applyFinish({ width: size.width, height: size.height, rgba: out }, recipe.finish ?? identityFinish())
-  return paintScene(finished, faces, recipe)
+  const healed = healImage(finished, recipe.spots ?? [])
+  const bordered = paintBorder(healed, recipe.border ?? null)
+  return paintScene(bordered, faces, recipe)
 }
 
 export function frameImage(source: Image, recipe: Recipe): Image {

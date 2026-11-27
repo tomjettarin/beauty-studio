@@ -1,7 +1,28 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { clipStickers, clipTexts, compositeBackground, paintBackdrop, stickerPose } from "./overlay"
+import { clipStickers, clipTexts, compositeBackground, cutoutPerson, paintBackdrop, paintPhotoBackdrop, stickerContains, stickerPose } from "./overlay"
+import { STICKER_KINDS } from "./types"
 import { STUDIO_LIMITS } from "./types"
+
+test("a cutout clears the background and a photo replaces only that part", () => {
+  const rgba = new Uint8ClampedArray([10, 10, 10, 255, 20, 20, 20, 255])
+  const image = { width: 2, height: 1, rgba }
+  const person = new Uint8Array([255, 0])
+  const cut = cutoutPerson(image, person)
+  assert.equal(cut.rgba[3], 255)
+  assert.equal(cut.rgba[7], 0)
+  const photo = { width: 1, height: 1, rgba: new Uint8ClampedArray([0, 0, 255, 255]) }
+  const replaced = paintPhotoBackdrop(image, person, photo)
+  assert.equal(replaced.rgba[0], 10)
+  assert.equal(replaced.rgba[6], 255)
+})
+
+test("a flower sticker covers its center and not a far corner", () => {
+  assert.ok(STICKER_KINDS.length >= 20)
+  assert.equal(stickerContains("flower", 0, 0), true)
+  assert.equal(stickerContains("flower", 2, 2), false)
+  assert.equal(stickerContains("cat", 0, 0), true)
+})
 
 test("a backdrop color replaces only the pixels outside the person", () => {
   const rgba = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255])

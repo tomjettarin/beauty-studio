@@ -6,7 +6,11 @@ import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/compo
 import { createDetector, createSegmenter, listedFaces } from "../lib/detect"
 import { drawPreview } from "../lib/gl"
 import { fitLongEdge } from "../lib/ingest"
-import { idCrop, identityFinish } from "../lib/finish"
+import { idCrop, identityCurve, identityFinish } from "../lib/finish"
+import { parseCube } from "../lib/lut"
+import { setPhotoBackdrop } from "../lib/overlay"
+import { collage, idSheet } from "../lib/sheet"
+import { zipFiles } from "../lib/zip"
 import { framedSize } from "../lib/frame"
 import { fadePoints, livePreviewSize, scaleAdjust, smoothPoints } from "../lib/live"
 import { applyLook, type LookId } from "../lib/looks"
@@ -30,7 +34,7 @@ import { quietThirdPartyLogs } from "../lib/quiet"
 import { NOSE_TIP, type Point } from "../lib/topology"
 
 quietThirdPartyLogs()
-import { STUDIO_LIMITS, emptyRecipe, identityFaceAdjust, type FaceAdjust, type Recipe, type StickerKind } from "../lib/types"
+import { STUDIO_LIMITS, emptyRecipe, identityFaceAdjust, type ColorBands, type FaceAdjust, type Recipe, type StickerKind } from "../lib/types"
 import { studioView } from "../lib/view"
 import { Panels, type SliderPhase } from "./panels"
 import { Stage } from "./stage"
@@ -73,6 +77,8 @@ export function Shell() {
   const [comparing, setComparing] = useState(false)
   const [target, setTarget] = useState<number | "all">("all")
   const [notice, setNotice] = useState<string | null>(null)
+  const [tool, setTool] = useState<"pick" | "heal" | "push" | "shrink" | "expand">("pick")
+  const [exportOpen, setExportOpen] = useState(false)
   const [cameraError, setCameraError] = useState(false)
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [live, setLive] = useState(false)
@@ -360,13 +366,87 @@ export function Shell() {
     URL.revokeObjectURL(url)
   }
 
+  async function bitmapFrom(file: File): Promise<Image | null> {
+    const decision = fileDecision(file)
+    if (!decision.ok) {
+      setNotice(decision.message)
+      return null
+    }
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" })
+    const fitted = fitLongEdge(bitmap.width, bitmap.height, 1600)
+    const canvas = new OffscreenCanvas(fitted.width, fitted.height)
+    const context = canvas.getContext("2d")
+    if (!context) return null
+    context.drawImage(bitmap, 0, 0, fitted.width, fitted.height)
+    const data = context.getImageData(0, 0, fitted.width, fitted.height)
+    return { width: data.width, height: data.height, rgba: new Uint8ClampedArray(data.data) }
+  }
+
+  async function onPhoto(file: File) {
+    const image = await bitmapFrom(file)
+    if (!image) return
+    setPhotoBackdrop(image)
+    push({ ...draftRef.current, backgroundPhoto: true, backgroundClear: false })
+  }
+
+  async function onCollage(files: File[], layout: "2" | "3" | "4" | "6") {
+    const images: Image[] = []
+    for (const file of files.slice(0, 6)) {
+      const image = await bitmapFrom(file)
+      if (image) images.push(image)
+    }
+    if (images.length < 2) return
+    const sheet = collage(images, layout)
+    const bytes = await encodeInBrowser(sheet, "image/png")
+    downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "collage.png")
+  }
+
+  async function onSheet() {
+    const current = loadedRef.current
+    if (!current) return
+    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current)
+    const sheet = idSheet(out, 2, 2)
+    const bytes = await encodeInBrowser(sheet, "image/png")
+    downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "id-sheet.png")
+  }
+
+  async function onZip() {
+    const current = loadedRef.current
+    if (!current) return
+    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current)
+    const png = new Uint8Array(await encodeInBrowser(out, "image/png"))
+    const jpeg = new Uint8Array(await encodeInBrowser(out, "image/jpeg"))
+    const zipped = zipFiles([
+      { name: "studio.png", data: png },
+      { name: "studio.jpg", data: jpeg },
+    ])
+    downloadBlob(new Blob([new Uint8Array(zipped)], { type: "application/zip" }), "studio.zip")
+  }
+
+  function onBrush(x: number, y: number) {
+    const photo = loadedRef.current
+    if (!photo) return
+    const nx = x / photo.framed.width
+    const ny = y / photo.framed.height
+    if (tool === "heal") {
+      push({ ...draftRef.current, spots: [...(draftRef.current.spots ?? []), { x: nx, y: ny, radius: 0.03 }] })
+      return
+    }
+    if (tool === "push" || tool === "shrink" || tool === "expand") {
+      push({
+        ...draftRef.current,
+        liquify: [...(draftRef.current.liquify ?? []), { mode: tool, x: nx, y: ny, radius: 0.16, dx: tool === "push" ? 0.08 : 0, dy: 0 }],
+      })
+    }
+  }
+
   function editFace(edit: (face: FaceAdjust) => FaceAdjust, phase: SliderPhase) {
     slide(writeAdjust(draftRef.current, target, edit), phase)
   }
 
   const showPhoto = loaded !== null && stream === null
   return (
-    <div className="mx-auto flex min-h-full max-w-6xl flex-col">
+    <div className="mx-auto flex h-dvh max-w-6xl flex-col">
       <a href="#studio-stage" className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">
         ไปที่รูป
       </a>
@@ -400,22 +480,30 @@ export function Shell() {
               <button type="button" className={quiet} onPointerDown={() => setComparing(true)} onPointerUp={() => setComparing(false)} onPointerLeave={() => setComparing(false)}>
                 เทียบ
               </button>
-              <button type="button" className={action} onClick={() => void onExport("image/png")}>
-                ส่งออก PNG
-              </button>
-              <button type="button" className={action} onClick={() => void onExport("image/jpeg")}>
-                ส่งออก JPEG
-              </button>
-              <button
-                type="button"
-                className={action}
-                onClick={() => {
-                  void onExport("image/png")
-                  void onExport("image/jpeg")
-                }}
-              >
-                ส่งออกทั้งคู่
-              </button>
+              <div className="relative">
+                <button type="button" className={action} aria-expanded={exportOpen} onClick={() => setExportOpen((open) => !open)}>
+                  ส่งออก
+                </button>
+                {exportOpen ? (
+                  <div className="absolute right-0 z-20 mt-2 flex w-44 flex-col gap-1 rounded-2xl border border-[#c5d0da] bg-white p-2">
+                    <button type="button" className={quiet} onClick={() => { setExportOpen(false); void onExport("image/png") }}>
+                      ส่งออก PNG
+                    </button>
+                    <button type="button" className={quiet} onClick={() => { setExportOpen(false); void onExport("image/jpeg") }}>
+                      ส่งออก JPEG
+                    </button>
+                    <button type="button" className={quiet} onClick={() => { setExportOpen(false); void onExport("image/png"); void onExport("image/jpeg") }}>
+                      ส่งออกทั้งคู่
+                    </button>
+                    <button type="button" className={quiet} onClick={() => { setExportOpen(false); void onZip() }}>
+                      ส่งออก ZIP
+                    </button>
+                    <button type="button" className={quiet} onClick={() => { setExportOpen(false); void onSheet() }}>
+                      แผ่นรูปติดบัตร
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </>
           ) : null}
         </div>
@@ -436,8 +524,8 @@ export function Shell() {
           if (file) void openFile(file)
         }}
       />
-      <div className="grid flex-1 items-start md:grid-cols-[minmax(0,1fr)_320px]">
-        <main id="studio-stage" className="px-4 pb-4">
+      <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(0,1fr)_360px]">
+        <main id="studio-stage" className="min-h-0 flex-1 overflow-auto px-4 pb-2">
           {stream ? (
             <div>
               <video
@@ -457,19 +545,32 @@ export function Shell() {
                   onHoldStart={() => setComparing(true)}
                   onHoldEnd={() => setComparing(false)}
                   onPick={() => undefined}
+                  onBrush={tool === "pick" ? undefined : onBrush}
                 />
               ) : null}
             </div>
           ) : showPhoto && loaded ? (
-            <Stage
-              width={loaded.framed.width}
-              height={loaded.framed.height}
-              canvasRef={canvasRef}
-              glRef={glRef}
-              onHoldStart={() => setComparing(true)}
-              onHoldEnd={() => setComparing(false)}
-              onPick={(x, y) => setTarget(pickedFace(loaded.faces, x, y))}
-            />
+            <div className="relative">
+              <Stage
+                width={loaded.framed.width}
+                height={loaded.framed.height}
+                canvasRef={canvasRef}
+                glRef={glRef}
+                onHoldStart={() => setComparing(true)}
+                onHoldEnd={() => setComparing(false)}
+                onPick={(x, y) => setTarget(pickedFace(loaded.faces, x, y))}
+                onBrush={tool === "pick" ? undefined : onBrush}
+              />
+              <button
+                type="button"
+                className="absolute bottom-3 left-3 z-20 rounded-full border border-[#c5d0da] bg-white px-3 py-2 text-sm text-[#1c2430] shadow"
+                onPointerDown={() => setComparing(true)}
+                onPointerUp={() => setComparing(false)}
+                onPointerLeave={() => setComparing(false)}
+              >
+                เทียบ
+              </button>
+            </div>
           ) : (
             <div className="flex min-h-[60vh] flex-col items-center justify-center text-center">
               <p className="max-w-md text-lg leading-relaxed">รูปและวิดีโออยู่บนเครื่องนี้</p>
@@ -526,19 +627,61 @@ export function Shell() {
             onTurn={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, turns: nextTurn(draftRef.current.frame.turns) } })}
             onFlip={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, flipX: !draftRef.current.frame.flipX } })}
             onCrop={(crop) => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop } })}
-            onAddText={(body) => push({ ...draftRef.current, texts: clipTexts([...draftRef.current.texts, { id: crypto.randomUUID(), body, x: 0, y: 0, size: 24, hex: "#1c2430" }]) })}
+            onAddText={(body) => push({ ...draftRef.current, texts: clipTexts([...draftRef.current.texts, { id: crypto.randomUUID(), body, x: 0, y: 18, size: 36, hex: "#ffffff" }]) })}
             onText={(id, patch, phase) => slide({ ...draftRef.current, texts: draftRef.current.texts.map((text) => (text.id === id ? { ...text, ...patch } : text)) }, phase)}
             onRemoveText={(id) => push({ ...draftRef.current, texts: draftRef.current.texts.filter((text) => text.id !== id) })}
             onAddSticker={(kind: StickerKind) =>
               push({
                 ...draftRef.current,
-                stickers: clipStickers([...draftRef.current.stickers, { id: crypto.randomUUID(), kind, anchor: "forehead", dx: 0, dy: -0.35, scale: 40, face: target }]),
+                stickers: clipStickers([
+                  ...draftRef.current.stickers,
+                  {
+                    id: crypto.randomUUID(),
+                    kind,
+                    anchor: "forehead",
+                    dx: ((draftRef.current.stickers.length % 3) - 1) * 0.9,
+                    dy: 0.15,
+                    scale: 100,
+                    face: target,
+                  },
+                ]),
               })
             }
             onSticker={(id, patch, phase) =>
               slide({ ...draftRef.current, stickers: draftRef.current.stickers.map((sticker) => (sticker.id === id ? { ...sticker, ...patch } : sticker)) }, phase)
             }
             onRemoveSticker={(id) => push({ ...draftRef.current, stickers: draftRef.current.stickers.filter((sticker) => sticker.id !== id) })}
+            tool={tool}
+            onTool={setTool}
+            onBorder={(id) => push({ ...draftRef.current, border: id })}
+            onLut={(id) => push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: id, cube: null } })}
+            onCube={(text) => {
+              if (!parseCube(text)) {
+                setNotice("ไฟล์ LUT ใช้ไม่ได้")
+                return
+              }
+              push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: null, cube: text } })
+            }}
+            onCurve={(index, value, phase) => {
+              const finish = draftRef.current.finish ?? identityFinish()
+              const base = finish.curves?.r ?? identityCurve()
+              const next = [...base] as [number, number, number, number, number]
+              next[index] = value
+              slide({ ...draftRef.current, finish: { ...finish, curves: { r: next, g: next, b: next } } }, phase)
+            }}
+            onBand={(key: keyof ColorBands, value, phase) => {
+              const finish = draftRef.current.finish ?? identityFinish()
+              const bands = finish.bands ?? { red: 0, yellow: 0, green: 0, cyan: 0, blue: 0, magenta: 0 }
+              slide({ ...draftRef.current, finish: { ...finish, bands: { ...bands, [key]: value } } }, phase)
+            }}
+            onClear={() => push({ ...draftRef.current, backgroundClear: !draftRef.current.backgroundClear, backgroundPhoto: false })}
+            onPhoto={(file) => void onPhoto(file)}
+            onCollage={(files, layout) => void onCollage(files, layout)}
+            onSheet={() => void onSheet()}
+            onFont={(id) => {
+              const texts = draftRef.current.texts.map((text, index) => (index === draftRef.current.texts.length - 1 ? { ...text, font: id } : text))
+              push({ ...draftRef.current, texts })
+            }}
             onSavePreset={(name) => {
               savePresets(upsertPreset(presets, name, draftRef.current))
             }}
@@ -751,6 +894,7 @@ function paint(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, ph
           fit.width,
           fit.height,
           faces.map((face) => ({ points: face.points, shape: face.adjust.shape, person: face.person })),
+          recipe.liquify,
         ),
         fit.width,
         fit.height,

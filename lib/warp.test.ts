@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { identityFaceAdjust } from "./types"
-import { displacementAt, warpField } from "./warp"
+import { displacementAt, liquifyAt, warpField } from "./warp"
 
 test("eye +50 at (10,0) samples backward by about a quarter pixel when the eye is 10 px wide", () => {
   const points = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }))
@@ -46,4 +46,13 @@ test("jaw +50 at point 172 moves 3.2 px toward a vertical midline", () => {
   const pull = displacementAt(80, 120, points, shape)
   assert.ok(Math.abs(pull.dx - 3.2) < 1e-4)
   assert.equal(pull.dy, 0)
+})
+
+test("a liquify push moves the center and leaves a far pixel alone", () => {
+  const center = liquifyAt(10, 10, [{ mode: "push", x: 10, y: 10, radius: 8, dx: 4, dy: 0 }])
+  const far = liquifyAt(40, 40, [{ mode: "push", x: 10, y: 10, radius: 8, dx: 4, dy: 0 }])
+  const shrink = liquifyAt(14, 10, [{ mode: "shrink", x: 10, y: 10, radius: 8, dx: 0, dy: 0 }])
+  assert.equal(center.dx, 4)
+  assert.equal(far.dx, 0)
+  assert.ok(shrink.dx < 0)
 })

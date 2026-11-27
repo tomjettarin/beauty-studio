@@ -4,7 +4,7 @@ import type { Preset } from "./recipe"
 import { acceptMime } from "./ingest"
 import { FACE_OVAL, type Point } from "./topology"
 import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
-import { warpField } from "./warp"
+import { scaleLiquify, warpField } from "./warp"
 
 export const PRESET_KEY = "studio-presets-v1"
 
@@ -34,6 +34,11 @@ export function framedOriginal(recipe: Recipe): Recipe {
     finish: identityFinish(),
     backgroundBlur: 0,
     backgroundHex: null,
+    backgroundClear: false,
+    backgroundPhoto: false,
+    border: null,
+    spots: [],
+    liquify: [],
     stickers: [],
     texts: [],
   }
@@ -43,8 +48,9 @@ export function dragField(
   width: number,
   height: number,
   faces: { points: Point[]; shape: FaceAdjust["shape"]; person: Uint8Array | null }[],
+  strokes: Recipe["liquify"] = [],
 ): { cols: number; rows: number; data: Float32Array } {
-  return warpField(width, height, faces, PREVIEW_STRIDE)
+  return warpField(width, height, faces, PREVIEW_STRIDE, scaleLiquify(strokes ?? [], width, height))
 }
 
 export function writeAdjust(

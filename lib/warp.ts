@@ -21,11 +21,32 @@ import {
   mouthHeight,
   type Point,
 } from "./topology"
-import { SHAPE_CAP, type FaceAdjust } from "./types"
+import { SHAPE_CAP, type FaceAdjust, type LiquifyStroke } from "./types"
 
 export type FaceGeom = { points: Point[]; person: Uint8Array | null }
 
 type Shape = FaceAdjust["shape"]
+
+export type { LiquifyStroke }
+
+export function liquifyAt(x: number, y: number, strokes: LiquifyStroke[]): { dx: number; dy: number } {
+  let dx = 0
+  let dy = 0
+  for (const stroke of strokes) {
+    const distance = Math.hypot(x - stroke.x, y - stroke.y)
+    if (distance >= stroke.radius || stroke.radius <= 0) continue
+    const weight = (1 - distance / stroke.radius) ** 2
+    if (stroke.mode === "push") {
+      dx += stroke.dx * weight
+      dy += stroke.dy * weight
+    } else {
+      const sign = stroke.mode === "shrink" ? 1 : -1
+      dx += (stroke.x - x) * sign * weight * 0.35
+      dy += (stroke.y - y) * sign * weight * 0.35
+    }
+  }
+  return { dx, dy }
+}
 
 export function displacementAt(x: number, y: number, points: Point[], shape: Shape): { dx: number; dy: number } {
   let dx = 0
@@ -64,11 +85,24 @@ export function coverageWeight(width: number, height: number, points: Point[], p
   return ovalWeight(width, height, points)
 }
 
+export function scaleLiquify(strokes: LiquifyStroke[], width: number, height: number): LiquifyStroke[] {
+  const short = Math.min(width, height)
+  return strokes.map((stroke) => ({
+    ...stroke,
+    x: stroke.x * width,
+    y: stroke.y * height,
+    radius: stroke.radius * short,
+    dx: stroke.dx * short,
+    dy: stroke.dy * short,
+  }))
+}
+
 export function warpField(
   width: number,
   height: number,
   faces: { points: Point[]; shape: Shape; person: Uint8Array | null }[],
   stride: number,
+  strokes: LiquifyStroke[] = [],
 ): { cols: number; rows: number; data: Float32Array } {
   const cols = Math.ceil(width / stride)
   const rows = Math.ceil(height / stride)
@@ -86,6 +120,9 @@ export function warpField(
         dx += pull.dx * weight
         dy += pull.dy * weight
       })
+      const brush = liquifyAt(x, y, strokes)
+      dx += brush.dx
+      dy += brush.dy
       const offset = (row * cols + col) * 2
       data[offset] = dx
       data[offset + 1] = dy

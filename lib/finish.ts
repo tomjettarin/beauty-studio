@@ -1,5 +1,6 @@
+import { applyLut, lutById, parseCube } from "./lut"
 import { luma, type Rgb } from "./skin"
-import type { Crop, Finish } from "./types"
+import type { ColorBands, Crop, Curve, Finish } from "./types"
 
 export type { Finish }
 
@@ -35,17 +36,48 @@ export function idCrop(width: number, height: number, ratioW: number, ratioH: nu
   return { x: 0, y: (1 - h) / 2, w: 1, h }
 }
 
-export function applyFinish(image: Bitmap, finish: Finish): Bitmap {
-  if (
-    finish.hue === 0 &&
-    finish.clarity === 0 &&
-    finish.sharpen === 0 &&
-    finish.vignette === 0 &&
-    finish.grain === 0 &&
-    finish.mono === 0
-  ) {
-    return image
+export function identityCurve(): Curve {
+  return [0, 25, 50, 75, 100]
+}
+
+export function applyCurve(value: number, curve: Curve): number {
+  const x = Math.min(1, Math.max(0, value)) * 4
+  const index = Math.min(3, Math.floor(x))
+  const t = x - index
+  return (curve[index] / 100) * (1 - t) + (curve[index + 1] / 100) * t
+}
+
+export function applyBands(pixel: Rgb, bands: ColorBands): Rgb {
+  const max = Math.max(pixel.r, pixel.g, pixel.b)
+  const min = Math.min(pixel.r, pixel.g, pixel.b)
+  const delta = max - min
+  if (delta === 0) return pixel
+  let hue = 0
+  if (max === pixel.r) hue = ((pixel.g - pixel.b) / delta) % 6
+  else if (max === pixel.g) hue = (pixel.b - pixel.r) / delta + 2
+  else hue = (pixel.r - pixel.g) / delta + 4
+  hue = (hue / 6 + 1) % 1
+  const names = ["red", "yellow", "green", "cyan", "blue", "magenta"] as const
+  const amount = bands[names[Math.round(hue * 6) % 6]] / 50
+  if (amount === 0) return pixel
+  const light = (max + min) / 2
+  return {
+    r: clamp01(pixel.r + (pixel.r - light) * amount),
+    g: clamp01(pixel.g + (pixel.g - light) * amount),
+    b: clamp01(pixel.b + (pixel.b - light) * amount),
   }
+}
+
+function finishIsPlain(finish: Finish): boolean {
+  if (finish.hue !== 0 || finish.clarity !== 0 || finish.sharpen !== 0 || finish.vignette !== 0 || finish.grain !== 0 || finish.mono !== 0) return false
+  if (finish.lut || finish.cube) return false
+  if (finish.bands && Object.values(finish.bands).some((value) => value !== 0)) return false
+  if (finish.curves && (["r", "g", "b"] as const).some((key) => finish.curves?.[key].some((value, index) => value !== index * 25))) return false
+  return true
+}
+
+export function applyFinish(image: Bitmap, finish: Finish): Bitmap {
+  if (finishIsPlain(finish)) return image
   const rgba = new Uint8ClampedArray(image.rgba)
   const blur = finish.clarity === 0 && finish.sharpen === 0 ? null : box(rgba, image.width, image.height)
   for (let y = 0; y < image.height; y++) {
@@ -90,12 +122,26 @@ export function applyFinish(image: Bitmap, finish: Finish): Bitmap {
         g = clamp01(g + delta)
         b = clamp01(b + delta)
       }
+      if (finish.curves) {
+        r = applyCurve(r, finish.curves.r)
+        g = applyCurve(g, finish.curves.g)
+        b = applyCurve(b, finish.curves.b)
+      }
+      if (finish.bands) {
+        const banded = applyBands({ r, g, b }, finish.bands)
+        r = banded.r
+        g = banded.g
+        b = banded.b
+      }
       rgba[at] = Math.round(clamp01(r) * 255)
       rgba[at + 1] = Math.round(clamp01(g) * 255)
       rgba[at + 2] = Math.round(clamp01(b) * 255)
     }
   }
-  return { width: image.width, height: image.height, rgba }
+  let painted: Bitmap = { width: image.width, height: image.height, rgba }
+  const lut = finish.lut ? lutById(finish.lut) : finish.cube ? parseCube(finish.cube) : null
+  if (lut) painted = applyLut(painted, lut)
+  return painted
 }
 
 export const FILTERS = [
@@ -103,6 +149,14 @@ export const FILTERS = [
   { id: "film", label: "ฟิล์ม", finish: { ...identityFinish(), hue: -8, vignette: 28, grain: 18 } },
   { id: "mono", label: "ขาวดำ", finish: { ...identityFinish(), mono: 100 } },
   { id: "vivid", label: "สด", finish: { ...identityFinish(), clarity: 45 } },
+  { id: "warm", label: "อุ่น", finish: { ...identityFinish(), hue: 12 } },
+  { id: "cool", label: "เย็น", finish: { ...identityFinish(), hue: -16 } },
+  { id: "soft", label: "นุ่ม", finish: { ...identityFinish(), clarity: 20, vignette: 12 } },
+  { id: "drama", label: "ดราม่า", finish: { ...identityFinish(), clarity: 70, vignette: 40 } },
+  { id: "portrait", label: "พอร์ตเทรต", finish: { ...identityFinish(), hue: 6, clarity: 30 } },
+  { id: "vintage", label: "วินเทจ", finish: { ...identityFinish(), hue: -6, grain: 28, vignette: 36 } },
+  { id: "fade", label: "เฟด", finish: { ...identityFinish(), mono: 25, grain: 10 } },
+  { id: "bleach", label: "ซีด", finish: { ...identityFinish(), mono: 55, clarity: 15 } },
 ] as const
 
 function grainUnit(x: number, y: number): number {

@@ -72,10 +72,45 @@ export function paintScene(
   recipe: Recipe,
 ): Bitmap {
   const blurred = applyPersonBlur(image, faces, recipe.backgroundBlur)
-  const backed = paintBackdrop(blurred, combinedPerson(blurred, faces), recipe.backgroundHex ?? null)
-  paintStickers(backed, faces, recipe.stickers)
-  paintTexts(backed, recipe.texts)
-  return backed
+  const person = combinedPerson(blurred, faces)
+  const backed = paintBackdrop(blurred, person, recipe.backgroundHex ?? null)
+  const photo = recipe.backgroundPhoto && photoBackdrop ? paintPhotoBackdrop(backed, person, photoBackdrop) : backed
+  const cut = recipe.backgroundClear ? cutoutPerson(photo, person) : photo
+  paintStickers(cut, faces, recipe.stickers)
+  paintTexts(cut, recipe.texts)
+  return cut
+}
+
+let photoBackdrop: Bitmap | null = null
+
+export function setPhotoBackdrop(image: Bitmap | null) {
+  photoBackdrop = image
+}
+
+export function cutoutPerson(image: Bitmap, person: Uint8Array | null): Bitmap {
+  if (!person || person.length !== image.width * image.height) return image
+  const rgba = image.rgba.slice()
+  for (let i = 0; i < person.length; i++) rgba[i * 4 + 3] = person[i] < 24 ? 0 : 255
+  return { width: image.width, height: image.height, rgba }
+}
+
+export function paintPhotoBackdrop(image: Bitmap, person: Uint8Array | null, photo: Bitmap): Bitmap {
+  if (!person || person.length !== image.width * image.height) return image
+  const rgba = image.rgba.slice()
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      const keep = person[y * image.width + x] / 255
+      if (keep >= 0.98) continue
+      const sx = Math.min(photo.width - 1, Math.floor((x / image.width) * photo.width))
+      const sy = Math.min(photo.height - 1, Math.floor((y / image.height) * photo.height))
+      const from = (sy * photo.width + sx) * 4
+      const at = (y * image.width + x) * 4
+      rgba[at] = Math.round(image.rgba[at] * keep + photo.rgba[from] * (1 - keep))
+      rgba[at + 1] = Math.round(image.rgba[at + 1] * keep + photo.rgba[from + 1] * (1 - keep))
+      rgba[at + 2] = Math.round(image.rgba[at + 2] * keep + photo.rgba[from + 2] * (1 - keep))
+    }
+  }
+  return { width: image.width, height: image.height, rgba }
 }
 
 function combinedPerson(image: Bitmap, faces: { person: Uint8Array | null }[]): Uint8Array | null {
@@ -137,9 +172,10 @@ function paintStickers(image: Bitmap, faces: { points: Point[] }[], stickers: St
         if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue
         const dx = x + 0.5 - pose.x
         const dy = y + 0.5 - pose.y
-        const localX = (dx * Math.cos(-pose.rotation) - dy * Math.sin(-pose.rotation)) / (pose.size / 2)
-        const localY = (dx * Math.sin(-pose.rotation) + dy * Math.cos(-pose.rotation)) / (pose.size / 2)
-        if (!insideSticker(sticker.kind, localX, localY)) continue
+        const unit = pose.size * 0.92
+        const localX = (dx * Math.cos(-pose.rotation) - dy * Math.sin(-pose.rotation)) / unit
+        const localY = (dx * Math.sin(-pose.rotation) + dy * Math.cos(-pose.rotation)) / unit
+        if (!stickerContains(sticker.kind, localX, localY)) continue
         const at = (y * image.width + x) * 4
         image.rgba[at] = ink.r
         image.rgba[at + 1] = ink.g
@@ -191,7 +227,8 @@ function paintSystemText(image: Bitmap, texts: TextLayer[]) {
   for (const text of texts) {
     const box = textBox(image.width, image.height, text)
     context.fillStyle = text.hex
-    context.font = `${box.fontPx}px ${family}`
+    const chosen = text.font ? fontNamed(text.font) : family
+    context.font = `${box.fontPx}px ${chosen}`
     context.fillText(text.body, box.cx, box.cy)
   }
   image.rgba.set(context.getImageData(0, 0, image.width, image.height).data)
@@ -203,7 +240,30 @@ const GLYPHS: Record<string, string[]> = {
   A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
 }
 
-function insideSticker(kind: StickerKind, x: number, y: number): boolean {
+function fontNamed(id: string): string {
+  if (typeof document === "undefined") return "sans-serif"
+  const named = getComputedStyle(document.documentElement).getPropertyValue(`--font-${id}`).trim()
+  return named || "sans-serif"
+}
+
+export function stickerContains(kind: StickerKind, x: number, y: number): boolean {
+  if (kind === "flower") return Math.hypot(x, y) < 0.35 || Math.hypot(x - 0.45, y) < 0.28 || Math.hypot(x + 0.45, y) < 0.28 || Math.hypot(x, y - 0.45) < 0.28 || Math.hypot(x, y + 0.45) < 0.28
+  if (kind === "moon") return Math.hypot(x, y) < 0.7 && Math.hypot(x - 0.35, y - 0.1) > 0.55
+  if (kind === "sun") return Math.hypot(x, y) < 0.35 || (Math.abs(x) < 0.08 && Math.abs(y) < 0.9) || (Math.abs(y) < 0.08 && Math.abs(x) < 0.9)
+  if (kind === "cloud") return Math.hypot(x, y) < 0.35 || Math.hypot(x - 0.35, y + 0.05) < 0.28 || Math.hypot(x + 0.35, y + 0.05) < 0.28
+  if (kind === "spark") return Math.abs(x) < 0.08 || Math.abs(y) < 0.08 || Math.abs(Math.abs(x) - Math.abs(y)) < 0.08
+  if (kind === "diamond") return Math.abs(x) + Math.abs(y) < 0.8
+  if (kind === "drop") return y > -0.2 ? Math.hypot(x, y) < 0.45 : Math.abs(x) < 0.45 * (1 - Math.abs(y))
+  if (kind === "leaf") return Math.abs(x) < 0.35 * (1 - Math.abs(y)) && Math.abs(y) < 0.8
+  if (kind === "bolt") return x > -0.2 && x < 0.35 && y > -0.8 && y < 0.8 && (y > 0 ? x < 0.15 : x > -0.15)
+  if (kind === "ring") { const d = Math.hypot(x, y); return d > 0.35 && d < 0.6 }
+  if (kind === "bow") return (Math.abs(x) > 0.15 && Math.abs(x) + Math.abs(y) < 0.7) || (Math.abs(x) < 0.12 && Math.abs(y) < 0.2)
+  if (kind === "crown") return y > -0.2 && y < 0.35 && Math.abs(x) < 0.7 && (Math.abs(x) < 0.15 || y > 0)
+  if (kind === "music") return (Math.abs(x + 0.2) < 0.16 && Math.abs(y) < 0.55) || Math.hypot(x + 0.2, y - 0.4) < 0.22 || Math.hypot(x - 0.25, y - 0.15) < 0.22
+  if (kind === "balloon") return Math.hypot(x, y + 0.1) < 0.45 || (Math.abs(x) < 0.04 && y > 0.3 && y < 0.8)
+  if (kind === "camera") return Math.abs(x) < 0.55 && Math.abs(y) < 0.35
+  if (kind === "lips") return Math.abs(y) < 0.22 * (1 - Math.abs(x)) && Math.abs(x) < 0.8
+  if (kind === "cat") return Math.hypot(x, y) < 0.4 || (y < -0.2 && Math.abs(Math.abs(x) - 0.25) < 0.15 && y > -0.7)
   if (kind === "heart") {
     const yy = -y * 0.9 + 0.15
     const a = x * x + yy * yy - 1

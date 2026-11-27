@@ -26,7 +26,30 @@ export type FaceAdjust = {
   }
 }
 
-export type StickerKind = "heart" | "star" | "glasses"
+export const STICKER_KINDS = [
+  "heart",
+  "star",
+  "glasses",
+  "flower",
+  "moon",
+  "sun",
+  "cloud",
+  "spark",
+  "diamond",
+  "drop",
+  "leaf",
+  "bolt",
+  "ring",
+  "bow",
+  "crown",
+  "music",
+  "balloon",
+  "camera",
+  "lips",
+  "cat",
+] as const
+
+export type StickerKind = (typeof STICKER_KINDS)[number]
 
 export type Sticker = {
   id: string
@@ -38,7 +61,18 @@ export type Sticker = {
   face: number | "all"
 }
 
-export type TextLayer = { id: string; body: string; x: Milli; y: Milli; size: Milli; hex: string }
+export type TextLayer = { id: string; body: string; x: Milli; y: Milli; size: Milli; hex: string; font?: string }
+
+export type Curve = [number, number, number, number, number]
+
+export type ColorBands = {
+  red: Milli
+  yellow: Milli
+  green: Milli
+  cyan: Milli
+  blue: Milli
+  magenta: Milli
+}
 
 export type Finish = {
   hue: Milli
@@ -47,6 +81,21 @@ export type Finish = {
   vignette: Milli
   grain: Milli
   mono: Milli
+  curves?: { r: Curve; g: Curve; b: Curve }
+  bands?: ColorBands
+  lut?: string | null
+  cube?: string | null
+}
+
+export type Spot = { x: number; y: number; radius: number }
+
+export type LiquifyStroke = {
+  mode: "push" | "shrink" | "expand"
+  x: number
+  y: number
+  radius: number
+  dx: number
+  dy: number
 }
 
 export type Recipe = {
@@ -55,6 +104,11 @@ export type Recipe = {
   finish: Finish
   backgroundBlur: Milli
   backgroundHex: string | null
+  backgroundClear?: boolean
+  backgroundPhoto?: boolean
+  border?: string | null
+  spots?: Spot[]
+  liquify?: LiquifyStroke[]
   stickers: Sticker[]
   texts: TextLayer[]
   frame: { turns: 0 | 1 | 2 | 3; flipX: boolean; crop: Crop | null }

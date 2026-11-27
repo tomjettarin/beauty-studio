@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { applyFinish, hueShift, idCrop, identityFinish } from "./finish"
+import { applyBands, applyCurve, applyFinish, hueShift, idCrop, identityCurve } from "./finish"
+import { identityFinish } from "./finish"
 
 test("a zero finish leaves every pixel in place", () => {
   const rgba = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255])
@@ -45,6 +46,15 @@ test("clarity lifts a bright pixel above a flat neighborhood", () => {
   rgba[18] = 180
   const out = applyFinish({ width: 3, height: 3, rgba }, { ...identityFinish(), clarity: 100 })
   assert.ok(out.rgba[16] > 180)
+})
+
+test("a mid curve lifts gray and a red band leaves blue alone", () => {
+  assert.equal(applyCurve(0.5, identityCurve()), 0.5)
+  assert.ok(applyCurve(0.5, [0, 25, 80, 75, 100]) > 0.6)
+  const red = applyBands({ r: 0.8, g: 0.2, b: 0.2 }, { red: 50, yellow: 0, green: 0, cyan: 0, blue: 0, magenta: 0 })
+  const blue = applyBands({ r: 0.2, g: 0.2, b: 0.8 }, { red: 50, yellow: 0, green: 0, cyan: 0, blue: 0, magenta: 0 })
+  assert.ok(red.r > 0.8)
+  assert.equal(blue.b, 0.8)
 })
 
 test("a square photo cropped to 2:3 keeps the middle", () => {

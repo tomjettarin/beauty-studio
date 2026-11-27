@@ -3,8 +3,10 @@
 import { useState, type ReactNode } from "react"
 import type { Preset } from "../lib/recipe"
 import type { LookId } from "../lib/looks"
-import { FILTERS, identityFinish } from "../lib/finish"
-import { identityFaceAdjust, type FaceAdjust, type Finish, type Recipe, type Sticker, type StickerKind, type TextLayer } from "../lib/types"
+import { BORDERS } from "../lib/border"
+import { FILTERS, identityCurve, identityFinish } from "../lib/finish"
+import { LUTS } from "../lib/lut"
+import { identityFaceAdjust, STICKER_KINDS, type ColorBands, type FaceAdjust, type Finish, type Recipe, type Sticker, type StickerKind, type TextLayer } from "../lib/types"
 
 export type SliderPhase = "drag" | "commit"
 
@@ -41,16 +43,42 @@ type PanelsProps = {
   onRemoveSticker: (id: string) => void
   onSavePreset: (name: string) => void
   onApplyPreset: (preset: Preset) => void
+  tool: "pick" | "heal" | "push" | "shrink" | "expand"
+  onTool: (tool: "pick" | "heal" | "push" | "shrink" | "expand") => void
+  onBorder: (id: string | null) => void
+  onLut: (id: string | null) => void
+  onCube: (text: string) => void
+  onCurve: (index: number, value: number, phase: SliderPhase) => void
+  onBand: (key: keyof ColorBands, value: number, phase: SliderPhase) => void
+  onClear: () => void
+  onPhoto: (file: File) => void
+  onCollage: (files: File[], layout: "2" | "3" | "4" | "6") => void
+  onSheet: () => void
+  onFont: (id: string) => void
 }
 
-const TABS = ["ลุค", "ผิว", "รูปหน้า", "เมคอัพ", "แสงและฉาก", "ฟิลเตอร์"] as const
+const TABS = ["ลุค", "ผิว", "รูปหน้า", "เมคอัพ", "ฟิลเตอร์", "ปรับแสง", "ฉากหลัง", "ข้อความ", "สติกเกอร์", "กรอบ", "ครอป"] as const
+
+const ICONS: Record<(typeof TABS)[number], string> = {
+  ลุค: "M4 12h16M8 6h8M7 18h10",
+  ผิว: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16",
+  รูปหน้า: "M8 6c0 8 2 12 4 12s4-4 4-12",
+  เมคอัพ: "M6 14c2-4 10-4 12 0",
+  ฟิลเตอร์: "M4 6h16M7 12h10M10 18h4",
+  ปรับแสง: "M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  ฉากหลัง: "M4 16l5-5 4 4 2-2 5 5",
+  ข้อความ: "M6 18V6h12M9 18V9",
+  สติกเกอร์: "M12 16s6-3.5 6-7a3.5 3.5 0 0 0-6-2 3.5 3.5 0 0 0-6 2c0 3.5 6 7 6 7",
+  กรอบ: "M5 5h14v14H5z",
+  ครอป: "M7 3v14h14M3 7h14",
+}
 
 export function Panels(props: PanelsProps) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("ลุค")
   const face = props.recipe.faces[props.target === "all" ? 0 : props.target] ?? identityFaceAdjust()
   const locked = !props.faceTools
   return (
-    <section className="flex max-h-[52vh] flex-col border-t border-[#c5d0da] bg-[#f7fafc] md:max-h-none md:border-l md:border-t-0">
+    <section className="flex h-[44dvh] min-h-0 shrink-0 flex-col border-t border-[#c5d0da] bg-[#f7fafc] md:h-full md:border-l md:border-t-0">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {props.notice ? (
           <p className="text-sm text-[#9c3d55]" role="status">
@@ -78,30 +106,28 @@ export function Panels(props: PanelsProps) {
             <Slider label="ผิวสม่ำเสมอ" min={0} max={100} value={face.skin.even} onChange={(value, phase) => props.onSkin("even", value, phase)} />
           </fieldset>
         ) : null}
-        {tab === "รูปหน้า" ? (
-          <fieldset disabled={locked} className="space-y-3 disabled:opacity-50">
-            <Slider label="ตา" min={-50} max={50} value={face.shape.eye} onChange={(value, phase) => props.onShape("eye", value, phase)} />
-            <Slider label="กราม" min={-50} max={50} value={face.shape.jaw} onChange={(value, phase) => props.onShape("jaw", value, phase)} />
-            <Slider label="แก้ม" min={-50} max={50} value={face.shape.cheek} onChange={(value, phase) => props.onShape("cheek", value, phase)} />
-            <Slider label="คาง" min={-50} max={50} value={face.shape.chin} onChange={(value, phase) => props.onShape("chin", value, phase)} />
-            <Slider label="หน้าผาก" min={-50} max={50} value={face.shape.forehead} onChange={(value, phase) => props.onShape("forehead", value, phase)} />
-            <Slider label="จมูก" min={-50} max={50} value={face.shape.nose} onChange={(value, phase) => props.onShape("nose", value, phase)} />
-            <Slider label="ปาก" min={-50} max={50} value={face.shape.lip} onChange={(value, phase) => props.onShape("lip", value, phase)} />
-          </fieldset>
-        ) : null}
+        {tab === "รูปหน้า" ? <ShapePanel face={face} locked={locked} {...props} /> : null}
         {tab === "เมคอัพ" ? <Makeup face={face} locked={locked} {...props} /> : null}
-        {tab === "แสงและฉาก" ? <Scene {...props} /> : null}
         {tab === "ฟิลเตอร์" ? <FinishPanel {...props} /> : null}
+        {tab === "ปรับแสง" ? <LightPanel {...props} /> : null}
+        {tab === "ฉากหลัง" ? <BackdropPanel {...props} /> : null}
+        {tab === "ข้อความ" ? <TextPanel {...props} /> : null}
+        {tab === "สติกเกอร์" ? <StickerPanel {...props} /> : null}
+        {tab === "กรอบ" ? <BorderPanel {...props} /> : null}
+        {tab === "ครอป" ? <CropPanel {...props} /> : null}
       </div>
-      <div className="sticky bottom-0 flex gap-1 overflow-x-auto border-t border-[#c5d0da] bg-[#f7fafc] p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="sticky bottom-0 flex gap-1 overflow-x-auto border-t border-[#c5d0da] bg-[#f7fafc] p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:flex-wrap">
         {TABS.map((name) => (
           <button
             key={name}
             type="button"
             aria-pressed={tab === name}
-            className={`shrink-0 rounded-xl px-2 py-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9c3d55] ${tab === name ? "bg-[#1c2430] text-white" : "text-[#415062] hover:bg-[#e7edf2]"}`}
+            className={`flex shrink-0 flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9c3d55] ${tab === name ? "bg-[#1c2430] text-white" : "text-[#415062] hover:bg-[#e7edf2]"}`}
             onClick={() => setTab(name)}
           >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              <path d={ICONS[name]} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             {name}
           </button>
         ))}
@@ -192,6 +218,49 @@ function FinishPanel(props: PanelsProps) {
       <Slider label="ขอบมืด" min={0} max={100} value={finish.vignette} onChange={(value, phase) => props.onFinish("vignette", value, phase)} />
       <Slider label="เกรน" min={0} max={100} value={finish.grain} onChange={(value, phase) => props.onFinish("grain", value, phase)} />
       <Slider label="ขาวดำ" min={0} max={100} value={finish.mono} onChange={(value, phase) => props.onFinish("mono", value, phase)} />
+      <p className="text-sm text-[#415062]">เส้นโค้ง</p>
+      {["เงา", "กลางต่ำ", "กลาง", "กลางสูง", "สว่าง"].map((label, index) => (
+        <Slider
+          key={label}
+          label={label}
+          min={0}
+          max={100}
+          value={finish.curves?.r[index] ?? identityCurve()[index]}
+          onChange={(value, phase) => props.onCurve(index, value, phase)}
+        />
+      ))}
+      <p className="text-sm text-[#415062]">สีแยกช่วง</p>
+      {(["red", "yellow", "green", "cyan", "blue", "magenta"] as const).map((key) => (
+        <Slider
+          key={key}
+          label={{ red: "แดง", yellow: "เหลือง", green: "เขียว", cyan: "ฟ้าอมเขียว", blue: "น้ำเงิน", magenta: "ม่วง" }[key]}
+          min={-50}
+          max={50}
+          value={finish.bands?.[key] ?? 0}
+          onChange={(value, phase) => props.onBand(key, value, phase)}
+        />
+      ))}
+      <div className="flex flex-wrap gap-2">
+        {LUTS.map((lut) => (
+          <button key={lut.id} type="button" className={chip} onClick={() => props.onLut(lut.id === "plain" ? null : lut.id)}>
+            {lut.label}
+          </button>
+        ))}
+      </div>
+      <label className={chip}>
+        นำเข้า LUT
+        <input
+          type="file"
+          accept=".cube,text/plain"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ""
+            if (!file) return
+            void file.text().then((text) => props.onCube(text))
+          }}
+        />
+      </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={chip} onClick={() => props.onId(1, 1)}>
           1:1
@@ -207,14 +276,45 @@ function FinishPanel(props: PanelsProps) {
   )
 }
 
-function Scene(props: PanelsProps) {
-  const [body, setBody] = useState("")
+function ShapePanel({ face, locked, ...props }: PanelsProps & { face: FaceAdjust; locked: boolean }) {
   return (
-    <div className="space-y-4">
+    <fieldset disabled={locked} className="space-y-3 disabled:opacity-50">
+      <Slider label="ตา" min={-50} max={50} value={face.shape.eye} onChange={(value, phase) => props.onShape("eye", value, phase)} />
+      <Slider label="กราม" min={-50} max={50} value={face.shape.jaw} onChange={(value, phase) => props.onShape("jaw", value, phase)} />
+      <Slider label="แก้ม" min={-50} max={50} value={face.shape.cheek} onChange={(value, phase) => props.onShape("cheek", value, phase)} />
+      <Slider label="คาง" min={-50} max={50} value={face.shape.chin} onChange={(value, phase) => props.onShape("chin", value, phase)} />
+      <Slider label="หน้าผาก" min={-50} max={50} value={face.shape.forehead} onChange={(value, phase) => props.onShape("forehead", value, phase)} />
+      <Slider label="จมูก" min={-50} max={50} value={face.shape.nose} onChange={(value, phase) => props.onShape("nose", value, phase)} />
+      <Slider label="ปาก" min={-50} max={50} value={face.shape.lip} onChange={(value, phase) => props.onShape("lip", value, phase)} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={props.tool === "heal" ? chipOn : chip} onClick={() => props.onTool(props.tool === "heal" ? "pick" : "heal")}>
+          แตะเพื่อลบจุด
+        </button>
+        {(["push", "shrink", "expand"] as const).map((mode) => (
+          <button key={mode} type="button" className={props.tool === mode ? chipOn : chip} onClick={() => props.onTool(props.tool === mode ? "pick" : mode)}>
+            {{ push: "ดัน", shrink: "หุบ", expand: "ขยาย" }[mode]}
+          </button>
+        ))}
+      </div>
+      <p className="text-sm text-[#415062]">ลบจุดและปัดรูปร่างใช้บนรูป กดค้างที่รูปเพื่อเทียบก่อนหลัง</p>
+    </fieldset>
+  )
+}
+
+function LightPanel(props: PanelsProps) {
+  return (
+    <div className="space-y-3">
       <Slider label="แสง" min={-50} max={50} value={props.recipe.light.exposure} onChange={(value, phase) => props.onLight("exposure", value, phase)} />
       <Slider label="คอนทราสต์" min={-50} max={50} value={props.recipe.light.contrast} onChange={(value, phase) => props.onLight("contrast", value, phase)} />
       <Slider label="อุ่น" min={-50} max={50} value={props.recipe.light.warmth} onChange={(value, phase) => props.onLight("warmth", value, phase)} />
       <Slider label="สีสด" min={-50} max={50} value={props.recipe.light.saturation} onChange={(value, phase) => props.onLight("saturation", value, phase)} />
+    </div>
+  )
+}
+
+function BackdropPanel(props: PanelsProps) {
+  return (
+    <div className="space-y-3">
       <Slider label="เบลอฉาก" min={0} max={100} value={props.recipe.backgroundBlur} onChange={(value, phase) => props.onBlur(value, phase)} />
       {props.blurBlocked ? <p className="text-sm text-[#9c3d55]">เบลอฉากใช้ไม่ได้ในรูปนี้</p> : null}
       <label className="flex items-center justify-between text-sm">
@@ -224,19 +324,51 @@ function Scene(props: PanelsProps) {
       <button type="button" className={chip} onClick={() => props.onBackdrop(null)}>
         ล้างสีฉาก
       </button>
-      <div className="flex gap-2">
-        <button type="button" className={chip} onClick={props.onTurn}>
-          หมุน
-        </button>
-        <button type="button" className={chip} onClick={props.onFlip}>
-          พลิก
+      <button type="button" className={chip} onClick={props.onClear}>
+        พื้นโปร่ง
+      </button>
+      <label className={chip}>
+        รูปฉาก
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ""
+            if (file) props.onPhoto(file)
+          }}
+        />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        {(["2", "3", "4", "6"] as const).map((layout) => (
+          <label key={layout} className={chip}>
+            คอลลาจ {layout}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              className="sr-only"
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])]
+                event.target.value = ""
+                if (files.length > 0) props.onCollage(files, layout)
+              }}
+            />
+          </label>
+        ))}
+        <button type="button" className={chip} onClick={props.onSheet}>
+          แผ่นรูปติดบัตร
         </button>
       </div>
-      <CropFields
-        key={`${props.recipe.frame.turns}-${String(props.recipe.frame.flipX)}-${JSON.stringify(props.recipe.frame.crop)}`}
-        frame={props.recipe.frame}
-        onCrop={props.onCrop}
-      />
+    </div>
+  )
+}
+
+function TextPanel(props: PanelsProps) {
+  const [body, setBody] = useState("")
+  return (
+    <div className="space-y-4">
       <form
         className="flex gap-2"
         onSubmit={(event) => {
@@ -254,6 +386,20 @@ function Scene(props: PanelsProps) {
           ใส่ข้อความ
         </button>
       </form>
+      <div className="flex flex-wrap gap-2">
+        {[
+          ["sans", "โนโต"],
+          ["serif", "เซริฟ"],
+          ["sarabun", "สารบรรณ"],
+          ["kanit", "คณิต"],
+          ["prompt", "พร้อมต์"],
+          ["mitr", "มิตร"],
+        ].map(([id, label]) => (
+          <button key={id} type="button" className={chip} onClick={() => props.onFont(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
       {props.recipe.texts.map((text) => (
         <div key={text.id} className="space-y-2 rounded-2xl bg-white p-3">
           <div className="flex items-center justify-between gap-2">
@@ -271,16 +417,42 @@ function Scene(props: PanelsProps) {
           </label>
         </div>
       ))}
+    </div>
+  )
+}
+
+const STICKER_LABELS: Record<(typeof STICKER_KINDS)[number], string> = {
+  heart: "หัวใจ",
+  star: "ดาว",
+  glasses: "แว่น",
+  flower: "ดอก",
+  moon: "จันทร์",
+  sun: "อาทิตย์",
+  cloud: "เมฆ",
+  spark: "ประกาย",
+  diamond: "เพชร",
+  drop: "หยด",
+  leaf: "ใบไม้",
+  bolt: "สายฟ้า",
+  ring: "วง",
+  bow: "โบ",
+  crown: "มงกุฎ",
+  music: "โน้ต",
+  balloon: "ลูกโป่ง",
+  camera: "กล้อง",
+  lips: "ปาก",
+  cat: "แมว",
+}
+
+function StickerPanel(props: PanelsProps) {
+  return (
+    <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={chip} onClick={() => props.onAddSticker("heart")}>
-          หัวใจ
-        </button>
-        <button type="button" className={chip} onClick={() => props.onAddSticker("star")}>
-          ดาว
-        </button>
-        <button type="button" className={chip} onClick={() => props.onAddSticker("glasses")}>
-          แว่น
-        </button>
+        {STICKER_KINDS.map((kind) => (
+          <button key={kind} type="button" className={chip} onClick={() => props.onAddSticker(kind)}>
+            {STICKER_LABELS[kind]}
+          </button>
+        ))}
       </div>
       {props.recipe.stickers.map((sticker, index) => (
         <div key={sticker.id} className="space-y-2 rounded-2xl bg-white p-3">
@@ -292,11 +464,7 @@ function Scene(props: PanelsProps) {
           </div>
           <label className="block text-sm">
             จุดยึด
-            <select
-              className={field}
-              value={sticker.anchor}
-              onChange={(event) => props.onSticker(sticker.id, { anchor: event.target.value as Sticker["anchor"] }, "commit")}
-            >
+            <select className={field} value={sticker.anchor} onChange={(event) => props.onSticker(sticker.id, { anchor: event.target.value as Sticker["anchor"] }, "commit")}>
               <option value="forehead">หน้าผาก</option>
               <option value="nose">จมูก</option>
               <option value="chin">คาง</option>
@@ -310,6 +478,53 @@ function Scene(props: PanelsProps) {
     </div>
   )
 }
+
+function BorderPanel(props: PanelsProps) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={chip} onClick={() => props.onBorder(null)}>
+        ไม่มีกรอบ
+      </button>
+      {BORDERS.map((border) => (
+        <button key={border.id} type="button" className={props.recipe.border === border.id ? chipOn : chip} onClick={() => props.onBorder(border.id)}>
+          {border.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function CropPanel(props: PanelsProps) {
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2">
+        <button type="button" className={chip} onClick={props.onTurn}>
+          หมุน
+        </button>
+        <button type="button" className={chip} onClick={props.onFlip}>
+          พลิก
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={chip} onClick={() => props.onId(1, 1)}>
+          1:1
+        </button>
+        <button type="button" className={chip} onClick={() => props.onId(2, 3)}>
+          2:3
+        </button>
+        <button type="button" className={chip} onClick={() => props.onId(3, 4)}>
+          3:4
+        </button>
+      </div>
+      <CropFields
+        key={`${props.recipe.frame.turns}-${String(props.recipe.frame.flipX)}-${JSON.stringify(props.recipe.frame.crop)}`}
+        frame={props.recipe.frame}
+        onCrop={props.onCrop}
+      />
+    </div>
+  )
+}
+
 
 function CropFields({ frame, onCrop }: { frame: Recipe["frame"]; onCrop: (crop: Recipe["frame"]["crop"]) => void }) {
   const [x, setX] = useState(frame.crop ? String(Math.round(frame.crop.x * 100)) : "0")
@@ -386,22 +601,39 @@ function Slider({
   value: number
   onChange: (value: number, phase: SliderPhase) => void
 }) {
+  const [hot, setHot] = useState(false)
+  const span = max - min || 1
+  const pct = ((value - min) / span) * 100
   return (
-    <label className="block text-sm">
+    <label className="relative block text-sm">
       <span className="flex justify-between">
         {label}
         <span className="tabular-nums text-[#415062]">{value}</span>
       </span>
+      {hot ? (
+        <span
+          className="pointer-events-none absolute top-4 z-10 -translate-x-1/2 rounded-full bg-[#9c3d55] px-2 py-0.5 text-xs text-white"
+          style={{ left: `${pct}%` }}
+        >
+          {value}
+        </span>
+      ) : null}
       <input
         type="range"
         min={min}
         max={max}
         step={1}
         value={value}
+        aria-valuetext={String(value)}
         className="mt-1 w-full accent-[#9c3d55]"
+        onPointerDown={() => setHot(true)}
         onInput={(event) => onChange(Number(event.currentTarget.value), "drag")}
-        onPointerUp={(event) => onChange(Number(event.currentTarget.value), "commit")}
+        onPointerUp={(event) => {
+          setHot(false)
+          onChange(Number(event.currentTarget.value), "commit")
+        }}
         onKeyUp={(event) => onChange(Number(event.currentTarget.value), "commit")}
+        onBlur={() => setHot(false)}
       />
     </label>
   )

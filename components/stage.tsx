@@ -10,9 +10,10 @@ type StageProps = {
   onHoldStart: () => void
   onHoldEnd: () => void
   onPick: (x: number, y: number) => void
+  onBrush?: (x: number, y: number) => void
 }
 
-export function Stage({ width, height, canvasRef, glRef, onHoldStart, onHoldEnd, onPick }: StageProps) {
+export function Stage({ width, height, canvasRef, glRef, onHoldStart, onHoldEnd, onPick, onBrush }: StageProps) {
   const boxRef = useRef<HTMLDivElement>(null)
   const hold = useRef<number | null>(null)
 
@@ -47,7 +48,8 @@ export function Stage({ width, height, canvasRef, glRef, onHoldStart, onHoldEnd,
       window.clearTimeout(pending)
       hold.current = null
       const at = point(event)
-      if (at) onPick(at.x, at.y)
+      if (at && onBrush) onBrush(at.x, at.y)
+      else if (at) onPick(at.x, at.y)
       return
     }
     onHoldEnd()
