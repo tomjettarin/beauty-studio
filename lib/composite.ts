@@ -1,0 +1,207 @@
+import { framedSize, sourcePixel } from "./frame"
+import { gradePixel } from "./grade"
+import { applyMakeupPixel } from "./makeup"
+import { rasterPolygon, ring, skinMask } from "./mask"
+import { applyBands, evenChroma, type Rgb } from "./skin"
+import {
+  INNER_LIP,
+  LEFT_BROW,
+  LEFT_EYE,
+  OUTER_LIP,
+  RIGHT_BROW,
+  RIGHT_EYE,
+  type Point,
+} from "./topology"
+import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
+import { displacementAt } from "./warp"
+
+export type Image = { width: number; height: number; rgba: Uint8ClampedArray }
+
+export type RenderFace = {
+  points: Point[]
+  adjust: FaceAdjust
+  score: number
+  person: Uint8Array | null
+}
+
+type MaskSet = {
+  skin: Uint8Array
+  lip: Uint8Array
+  blush: Uint8Array
+  shadow: Uint8Array
+  teeth: Uint8Array
+  eye: Uint8Array
+  brow: Uint8Array
+  liner: Uint8Array
+}
+
+export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): Image {
+  const size = framedSize(source.width, source.height, recipe.frame)
+  const framed = frameImage(source, recipe)
+  const warped = new Float32Array(size.width * size.height * 3)
+  const alpha = new Uint8Array(size.width * size.height)
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      let dx = 0
+      let dy = 0
+      faces.forEach((face, index) => {
+        if (face.score < 0.5) return
+        const adjust = recipe.faces[index] ?? face.adjust ?? identityFaceAdjust()
+        const pull = displacementAt(x, y, face.points, adjust.shape)
+        const weight = weightAt(face, size.width, size.height, x, y)
+        dx += pull.dx * weight
+        dy += pull.dy * weight
+      })
+      const color = sample(framed, x + dx, y + dy)
+      const slot = (y * size.width + x) * 3
+      warped[slot] = color.r
+      warped[slot + 1] = color.g
+      warped[slot + 2] = color.b
+      alpha[y * size.width + x] = color.a
+    }
+  }
+  const blur = boxBlur(warped, size.width, size.height)
+  const low = boxBlur(blur, size.width, size.height)
+  const masks = faces.map((face) => (face.score < 0.5 ? null : buildMasks(size.width, size.height, face.points)))
+  const out = new Uint8ClampedArray(size.width * size.height * 4)
+  for (let i = 0; i < size.width * size.height; i++) {
+    const src = rgbAt(warped, i)
+    const blurred = rgbAt(blur, i)
+    const base = rgbAt(low, i)
+    const mid = sub(blurred, base)
+    const high = sub(src, blurred)
+    let color = src
+    faces.forEach((face, index) => {
+      const mask = masks[index]
+      if (!mask) return
+      const adjust = recipe.faces[index] ?? face.adjust ?? identityFaceAdjust()
+      color = applyBands(color, base, mid, high, adjust.skin.smooth, adjust.skin.texture, mask.skin[i])
+      color = evenChroma(color, base, adjust.skin.even, mask.skin[i])
+      color = applyMakeupPixel(
+        color,
+        adjust.makeup,
+        {
+          lip: mask.lip[i],
+          blush: mask.blush[i],
+          shadow: mask.shadow[i],
+          teeth: mask.teeth[i],
+          eye: mask.eye[i],
+          brow: mask.brow[i],
+          liner: mask.liner[i],
+        },
+        high,
+      )
+    })
+    color = gradePixel(color, recipe.light)
+    out[i * 4] = Math.round(color.r * 255)
+    out[i * 4 + 1] = Math.round(color.g * 255)
+    out[i * 4 + 2] = Math.round(color.b * 255)
+    out[i * 4 + 3] = alpha[i]
+  }
+  return { width: size.width, height: size.height, rgba: out }
+}
+
+function frameImage(source: Image, recipe: Recipe): Image {
+  const size = framedSize(source.width, source.height, recipe.frame)
+  const rgba = new Uint8ClampedArray(size.width * size.height * 4)
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const from = sourcePixel(x, y, source.width, source.height, recipe.frame)
+      if (!from) continue
+      const to = (y * size.width + x) * 4
+      const at = (from.y * source.width + from.x) * 4
+      rgba.set(source.rgba.subarray(at, at + 4), to)
+    }
+  }
+  return { width: size.width, height: size.height, rgba }
+}
+
+function buildMasks(width: number, height: number, points: Point[]): MaskSet {
+  const eye = union(width, height, [rasterPolygon(width, height, ring(points, LEFT_EYE)), rasterPolygon(width, height, ring(points, RIGHT_EYE))])
+  return {
+    skin: skinMask(width, height, points, 1),
+    lip: rasterPolygon(width, height, ring(points, OUTER_LIP)),
+    blush: new Uint8Array(width * height),
+    shadow: eye,
+    teeth: rasterPolygon(width, height, ring(points, INNER_LIP)),
+    eye,
+    brow: union(width, height, [rasterPolygon(width, height, ring(points, LEFT_BROW)), rasterPolygon(width, height, ring(points, RIGHT_BROW))]),
+    liner: new Uint8Array(width * height),
+  }
+}
+
+function union(width: number, height: number, masks: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(width * height)
+  for (const mask of masks) for (let i = 0; i < out.length; i++) if (mask[i]) out[i] = 255
+  return out
+}
+
+function weightAt(face: RenderFace, width: number, height: number, x: number, y: number): number {
+  if (!face.person) return 1
+  if (x < 0 || y < 0 || x >= width || y >= height) return 0
+  return face.person[y * width + x] / 255
+}
+
+function sample(image: Image, x: number, y: number): Rgb & { a: number } {
+  const x0 = Math.max(0, Math.min(image.width - 1, Math.floor(x)))
+  const y0 = Math.max(0, Math.min(image.height - 1, Math.floor(y)))
+  const x1 = Math.max(0, Math.min(image.width - 1, x0 + 1))
+  const y1 = Math.max(0, Math.min(image.height - 1, y0 + 1))
+  const tx = x <= 0 || x >= image.width - 1 ? 0 : x - Math.floor(x)
+  const ty = y <= 0 || y >= image.height - 1 ? 0 : y - Math.floor(y)
+  if (tx === 0 && ty === 0) return read(image, x0, y0)
+  const a = read(image, x0, y0)
+  const b = read(image, x1, y0)
+  const c = read(image, x0, y1)
+  const d = read(image, x1, y1)
+  return {
+    r: lerp(lerp(a.r, b.r, tx), lerp(c.r, d.r, tx), ty),
+    g: lerp(lerp(a.g, b.g, tx), lerp(c.g, d.g, tx), ty),
+    b: lerp(lerp(a.b, b.b, tx), lerp(c.b, d.b, tx), ty),
+    a: Math.round(lerp(lerp(a.a, b.a, tx), lerp(c.a, d.a, tx), ty)),
+  }
+}
+
+function read(image: Image, x: number, y: number): Rgb & { a: number } {
+  const i = (y * image.width + x) * 4
+  return { r: image.rgba[i] / 255, g: image.rgba[i + 1] / 255, b: image.rgba[i + 2] / 255, a: image.rgba[i + 3] }
+}
+
+function boxBlur(src: Float32Array, width: number, height: number): Float32Array {
+  const out = new Float32Array(src.length)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let r = 0
+      let g = 0
+      let b = 0
+      for (let ky = -1; ky <= 1; ky++) {
+        for (let kx = -1; kx <= 1; kx++) {
+          const sx = Math.min(width - 1, Math.max(0, x + kx))
+          const sy = Math.min(height - 1, Math.max(0, y + ky))
+          const i = (sy * width + sx) * 3
+          r += src[i]
+          g += src[i + 1]
+          b += src[i + 2]
+        }
+      }
+      const o = (y * width + x) * 3
+      out[o] = r / 9
+      out[o + 1] = g / 9
+      out[o + 2] = b / 9
+    }
+  }
+  return out
+}
+
+function rgbAt(data: Float32Array, index: number): Rgb {
+  const i = index * 3
+  return { r: data[i], g: data[i + 1], b: data[i + 2] }
+}
+
+function sub(a: Rgb, b: Rgb): Rgb {
+  return { r: a.r - b.r, g: a.g - b.g, b: a.b - b.b }
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a * (1 - t) + b * t
+}
