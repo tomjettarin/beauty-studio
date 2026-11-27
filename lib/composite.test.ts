@@ -5,24 +5,55 @@ import { fillFacesIfEmpty } from "./recipe"
 import { emptyRecipe } from "./types"
 import { FACE_OVAL, LEFT_EYE, OUTER_LIP, RIGHT_EYE } from "./topology"
 
-test("an identity recipe returns every source pixel", () => {
-  const rgba = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 1, 2, 3, 255])
-  const source = { width: 2, height: 2, rgba }
+function noisyImage(size: number): Image {
+  const rgba = new Uint8ClampedArray(size * size * 4)
+  for (let i = 0; i < size * size; i++) {
+    rgba[i * 4] = (i * 17) % 256
+    rgba[i * 4 + 1] = (i * 29) % 256
+    rgba[i * 4 + 2] = (i * 13) % 256
+    rgba[i * 4 + 3] = 255
+  }
+  return { width: size, height: size, rgba }
+}
+
+function placedFace(size: number) {
+  const points = Array.from({ length: 478 }, () => ({ x: size / 2, y: size / 2 }))
+  const center = size / 2
+  const radius = size * 0.36
+  FACE_OVAL.forEach((index, i) => {
+    const angle = (i / FACE_OVAL.length) * Math.PI * 2
+    points[index] = { x: center + Math.cos(angle) * radius, y: center + Math.sin(angle) * radius }
+  })
+  points[33] = { x: center - radius * 0.35, y: center - radius * 0.1 }
+  points[133] = { x: center - radius * 0.08, y: center - radius * 0.1 }
+  points[263] = { x: center + radius * 0.35, y: center - radius * 0.1 }
+  points[362] = { x: center + radius * 0.08, y: center - radius * 0.1 }
+  points[468] = { x: (points[33].x + points[133].x) / 2, y: points[33].y }
+  points[473] = { x: (points[263].x + points[362].x) / 2, y: points[263].y }
+  return points
+}
+
+test("an identity recipe returns every source pixel of a noisy portrait", () => {
+  const source = noisyImage(48)
+  const points = placedFace(48)
+  const span = Math.max(...points.map((point) => point.x)) - Math.min(...points.map((point) => point.x))
+  assert.ok(source.width >= 32)
+  assert.ok(span > 20)
+  assert.notEqual(source.rgba[0], source.rgba[16])
   const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
-  const points = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }))
   const out = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
-  assert.deepEqual(out.rgba, rgba)
+  assert.deepEqual(out.rgba, source.rgba)
 })
 
 test("a rejected face score does not move pixels when only the jaw slider is set", () => {
-  const rgba = new Uint8ClampedArray(16)
-  rgba.fill(255)
-  const source = { width: 2, height: 2, rgba }
+  const source = noisyImage(48)
+  const points = placedFace(48)
   const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
   recipe.faces[0].shape.jaw = 50
-  const points = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }))
-  const out = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 0.4, person: null }], recipe)
-  assert.deepEqual(out.rgba, rgba)
+  const held = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 0.4, person: null }], recipe)
+  const moved = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
+  assert.deepEqual(held.rgba, source.rgba)
+  assert.notDeepEqual(moved.rgba, source.rgba)
 })
 
 test("lipstick on face 0 leaves the other pixel alone", () => {
@@ -82,6 +113,56 @@ test("blush and liner change only their own regions", () => {
   assert.notEqual(at(64, 40), 255)
   assert.equal(at(64, 70), 255)
   assert.equal(at(2, 2), 255)
+})
+
+test("background blur changes only pixels the person mask leaves open", () => {
+  const size = 32
+  const rgba = new Uint8ClampedArray(size * size * 4)
+  for (let i = 0; i < size * size; i++) {
+    rgba[i * 4] = (i * 37) % 256
+    rgba[i * 4 + 1] = (i * 13) % 256
+    rgba[i * 4 + 2] = 128
+    rgba[i * 4 + 3] = 255
+  }
+  const person = new Uint8Array(size * size)
+  person.fill(255)
+  for (let y = 0; y < size; y++) person[y * size + (size - 1)] = 0
+  const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
+  recipe.backgroundBlur = 100
+  const points = Array.from({ length: 478 }, () => ({ x: 8, y: 8 }))
+  const out = renderCpu({ width: size, height: size, rgba }, [{ points, adjust: recipe.faces[0], score: 1, person }], recipe)
+  const kept = (8 * size + 8) * 4
+  const opened = (16 * size + 31) * 4
+  assert.equal(out.rgba[kept], rgba[kept])
+  assert.notEqual(out.rgba[opened], rgba[opened])
+})
+
+test("a heart sticker and a text layer are painted onto the photo", () => {
+  const size = 64
+  const rgba = new Uint8ClampedArray(size * size * 4)
+  rgba.fill(255)
+  const points = Array.from({ length: 478 }, () => ({ x: 4, y: 4 }))
+  points[1] = { x: 16, y: 16 }
+  points[33] = { x: 0, y: 16 }
+  points[263] = { x: 40, y: 16 }
+  const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
+  recipe.stickers = [{ id: "h", kind: "heart", anchor: "nose", dx: 0, dy: 0, scale: 100, face: 0 }]
+  recipe.texts = [{ id: "t", body: "A", x: 0, y: 0, size: 50, hex: "#000000" }]
+  const out = renderCpu({ width: size, height: size, rgba }, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
+  const darkNear = (x: number, y: number, reach: number) => {
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const px = x + dx
+        const py = y + dy
+        if (px < 0 || py < 0 || px >= size || py >= size) continue
+        if (out.rgba[(py * size + px) * 4] < 250) return true
+      }
+    }
+    return false
+  }
+  assert.equal(darkNear(16, 16, 8), true)
+  assert.equal(darkNear(32, 32, 8), true)
+  assert.equal(out.rgba[0], 255)
 })
 
 test("light still changes a faceless photo", () => {
