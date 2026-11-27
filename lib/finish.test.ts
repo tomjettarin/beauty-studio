@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { applyBands, applyCurve, applyFinish, hueShift, idCrop, identityCurve } from "./finish"
+import { applyBands, applyCurve, applyFinish, cropKeepingFace, hueShift, idCrop, identityCurve } from "./finish"
 import { identityFinish } from "./finish"
 
 test("a zero finish leaves every pixel in place", () => {
@@ -83,6 +83,16 @@ test("a red curve and a red hue leave the other channel and the other hue alone"
   const brighter = applyBands({ r: 0.6, g: 0.1, b: 0.1 }, bands({ hue: 0, sat: 0, light: 50 }))
   assert.ok(brighter.r > 0.6)
   assert.equal(applyBands({ r: 0.1, g: 0.1, b: 0.6 }, bands({ hue: 0, sat: 0, light: 50 })).b, 0.6)
+})
+
+test("a square crop of a tall photo keeps the forehead inside the frame", () => {
+  const centered = idCrop(100, 200, 1, 1)
+  assert.ok(centered.y * 200 > 12)
+  const crop = cropKeepingFace(100, 200, 1, 1, 12, 70, 8)
+  assert.ok(crop.y * 200 <= 12)
+  assert.ok((crop.y + crop.h) * 200 >= 70)
+  assert.ok(crop.y >= 0)
+  assert.ok(crop.y + crop.h <= 1 + 1e-9)
 })
 
 test("a square photo cropped to 2:3 keeps the middle", () => {

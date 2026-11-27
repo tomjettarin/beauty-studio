@@ -19,7 +19,9 @@ import {
 } from "./topology"
 import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
 import { recolorHair } from "./hair"
-import { coverageWeight, displacementAt, liquifyAt, scaleLiquify } from "./warp"
+import { frameOffset } from "./frame"
+import { previewPixelSize } from "./preview"
+import { coverageWeight, displacementAt, liquifyDelta, scaleLiquify } from "./warp"
 
 export type Image = { width: number; height: number; rgba: Uint8ClampedArray }
 
@@ -60,7 +62,9 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, ha
         dx += pull.dx * weight
         dy += pull.dy * weight
       })
-      const brush = liquifyAt(x, y, brushes)
+      let cover = 0
+      for (let index = 0; index < coverage.length; index++) cover = Math.max(cover, coverage[index][y * size.width + x] / 255)
+      const brush = liquifyDelta(x, y, brushes, cover)
       dx += brush.dx
       dy += brush.dy
       const color = sample(framed, x + dx, y + dy)
@@ -111,8 +115,64 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, ha
   }
   const finished = applyFinish({ width: size.width, height: size.height, rgba: out }, recipe.finish ?? identityFinish())
   const healed = healImage(finished, recipe.spots ?? [])
-  const bordered = paintBorder(healed, recipe.border ?? null)
-  return paintScene(bordered, faces, recipe)
+  const scene = paintScene(healed, faces, recipe)
+  return paintBorder(scene, recipe.border ?? null)
+}
+
+export function renderExport(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null): Image {
+  const framed = frameImage(source, recipe)
+  const offset = frameOffset(source.width, source.height, recipe.frame)
+  const shifted = faces.map((face) => ({
+    ...face,
+    points: face.points.map((point) => ({ x: point.x - offset.x, y: point.y - offset.y })),
+    person: cropRaster(face.person, source.width, source.height, framed.width, framed.height, offset),
+  }))
+  const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
+  return renderCpu(framed, shifted, baked, cropRaster(hair, source.width, source.height, framed.width, framed.height, offset))
+}
+
+export function renderPreview(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null): Image {
+  const full = renderExport(source, faces, recipe, hair)
+  const fit = previewPixelSize(full.width, full.height)
+  if (fit.width === full.width && fit.height === full.height) return full
+  return downscale(full, fit.width, fit.height)
+}
+
+function cropRaster(
+  mask: Uint8Array | null,
+  sourceWidth: number,
+  sourceHeight: number,
+  width: number,
+  height: number,
+  offset: { x: number; y: number },
+): Uint8Array | null {
+  if (!mask) return null
+  if (mask.length === width * height) return mask
+  if (mask.length !== sourceWidth * sourceHeight) return null
+  const out = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const sx = x + offset.x
+      const sy = y + offset.y
+      if (sx < 0 || sy < 0 || sx >= sourceWidth || sy >= sourceHeight) continue
+      out[y * width + x] = mask[sy * sourceWidth + sx]
+    }
+  }
+  return out
+}
+
+function downscale(image: Image, width: number, height: number): Image {
+  const rgba = new Uint8ClampedArray(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const sx = Math.min(image.width - 1, Math.floor((x / width) * image.width))
+      const sy = Math.min(image.height - 1, Math.floor((y / height) * image.height))
+      const from = (sy * image.width + sx) * 4
+      const at = (y * width + x) * 4
+      rgba.set(image.rgba.subarray(from, from + 4), at)
+    }
+  }
+  return { width, height, rgba }
 }
 
 export function frameImage(source: Image, recipe: Recipe): Image {

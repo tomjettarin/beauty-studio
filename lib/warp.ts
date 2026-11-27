@@ -29,6 +29,18 @@ type Shape = FaceAdjust["shape"]
 
 export type { LiquifyStroke }
 
+export function liquifyDelta(x: number, y: number, strokes: LiquifyStroke[], cover: number): { dx: number; dy: number } {
+  let dx = 0
+  let dy = 0
+  for (const stroke of strokes) {
+    const pull = liquifyAt(x, y, [stroke])
+    const gate = stroke.protect === false ? 1 : cover
+    dx += pull.dx * gate
+    dy += pull.dy * gate
+  }
+  return { dx, dy }
+}
+
 export function liquifyAt(x: number, y: number, strokes: LiquifyStroke[]): { dx: number; dy: number } {
   let dx = 0
   let dy = 0
@@ -120,7 +132,9 @@ export function warpField(
         dx += pull.dx * weight
         dy += pull.dy * weight
       })
-      const brush = liquifyAt(x, y, strokes)
+      let cover = 0
+      for (let index = 0; index < weights.length; index++) cover = Math.max(cover, maskAt(weights[index], width, height, x, y))
+      const brush = liquifyDelta(x, y, strokes, cover)
       dx += brush.dx
       dy += brush.dy
       const offset = (row * cols + col) * 2

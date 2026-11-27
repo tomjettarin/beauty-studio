@@ -39,6 +39,15 @@ export function sourcePixel(
   return { x: width - 1 - oy, y: ox }
 }
 
+export function frameOffset(width: number, height: number, frame: Frame): { x: number; y: number } {
+  const swapped = frame.turns % 2 === 1
+  const rotatedW = swapped ? height : width
+  const rotatedH = swapped ? width : height
+  const crop = usableCrop(frame)
+  if (!crop) return { x: 0, y: 0 }
+  return { x: Math.round(crop.x * rotatedW), y: Math.round(crop.y * rotatedH) }
+}
+
 function usableCrop(frame: Frame) {
   const crop = frame.crop
   if (!crop || crop.w <= 0 || crop.h <= 0) return null

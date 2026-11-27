@@ -6,6 +6,7 @@ import type { LookId } from "../lib/looks"
 import { BORDERS } from "../lib/border"
 import { FILTERS, identityCurve, identityFinish } from "../lib/finish"
 import { LUTS } from "../lib/lut"
+import { HAIR_PRESETS } from "../lib/hair"
 import { identityFaceAdjust, STICKER_KINDS, type ColorBands, type FaceAdjust, type Finish, type Recipe, type Sticker, type StickerKind, type TextLayer } from "../lib/types"
 
 export type SliderPhase = "drag" | "commit"
@@ -49,6 +50,9 @@ type PanelsProps = {
   brushStrength: number
   onBrushSize: (value: number) => void
   onBrushStrength: (value: number) => void
+  protectBackground: boolean
+  onProtect: (value: boolean) => void
+  onTab: (tab: (typeof TABS)[number]) => void
   onHair: (hex: string, amount: number, phase: SliderPhase) => void
   onBorder: (id: string | null) => void
   onLut: (id: string | null) => void
@@ -128,7 +132,10 @@ export function Panels(props: PanelsProps) {
             type="button"
             aria-pressed={tab === name}
             className={`flex shrink-0 flex-col items-center gap-1 rounded-xl px-2 py-2 text-[11px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9c3d55] ${tab === name ? "bg-[#1c2430] text-white" : "text-[#415062] hover:bg-[#e7edf2]"}`}
-            onClick={() => setTab(name)}
+            onClick={() => {
+              setTab(name)
+              props.onTab(name)
+            }}
           >
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
               <path d={ICONS[name]} strokeLinecap="round" strokeLinejoin="round" />
@@ -202,6 +209,13 @@ function Makeup({ face, locked, ...props }: PanelsProps & { face: FaceAdjust; lo
       <Slider label="คิ้ว" min={0} max={100} value={face.makeup.brow} onChange={(value, phase) => props.onUnitMakeup("brow", value, phase)} />
       <Slider label="ฟันขาว" min={0} max={100} value={face.makeup.teeth} onChange={(value, phase) => props.onUnitMakeup("teeth", value, phase)} />
       <Slider label="ตาใส" min={0} max={100} value={face.makeup.eyeBright} onChange={(value, phase) => props.onUnitMakeup("eyeBright", value, phase)} />
+      <div className="flex flex-wrap gap-2">
+        {HAIR_PRESETS.map((preset) => (
+          <button key={preset.id} type="button" className={props.recipe.hair?.hex === preset.hex ? chipOn : chip} onClick={() => props.onHair(preset.hex, props.recipe.hair?.amount ?? 70, "commit")}>
+            {preset.label}
+          </button>
+        ))}
+      </div>
       <label className="flex items-center justify-between text-sm">
         สีผม
         <input
@@ -333,6 +347,9 @@ function ShapePanel({ face, locked, ...props }: PanelsProps & { face: FaceAdjust
       </div>
       <Slider label="ขนาดแปรง" min={1} max={28} value={props.brushSize} onChange={(value) => props.onBrushSize(value)} />
       <Slider label="น้ำหนัก" min={20} max={100} value={props.brushStrength} onChange={(value) => props.onBrushStrength(value)} />
+      <button type="button" className={props.protectBackground ? chipOn : chip} aria-pressed={props.protectBackground} onClick={() => props.onProtect(!props.protectBackground)}>
+        ปกป้องฉากหลัง
+      </button>
       <p className="text-sm text-[#415062]">แตะบนรูปเพื่อลบจุดหรือปัดรูปร่าง วงกลมบนรูปคือขนาดแปรง และไม่ถูกบันทึกตอนส่งออก</p>
     </fieldset>
   )
@@ -488,6 +505,26 @@ const STICKER_LABELS: Record<(typeof STICKER_KINDS)[number], string> = {
   camera: "กล้อง",
   lips: "ปาก",
   cat: "แมว",
+  ears: "หูแมว",
+  blushmark: "แต้มแก้ม",
+  hearts: "หัวใจคู่",
+  sparkles: "วิ้ง",
+  ribbon: "ริบบิ้น",
+  butterfly: "ผีเสื้อ",
+  cherry: "เชอร์รี่",
+  bunny: "กระต่าย",
+  halo: "ฮาโล",
+  rose: "กุหลาบ",
+  lipstick: "ลิปสติก",
+  pearl: "ไข่มุก",
+  candy: "ลูกอม",
+  bear: "หมี",
+  wing: "ปีก",
+  confetti: "คอนเฟตติ",
+  tiara: "มงกุฎเล็ก",
+  wink: "วิงค์",
+  strawberry: "สตรอว์เบอร์รี",
+  clover: "โคลเวอร์",
 }
 
 function StickerPanel(props: PanelsProps) {

@@ -49,6 +49,21 @@ test("jaw +50 at point 172 moves 3.2 px toward a vertical midline", () => {
   assert.equal(pull.dy, 0)
 })
 
+test("a cheek shrink with background protection leaves a straight background line unmoved", () => {
+  const width = 40
+  const height = 16
+  const person = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) for (let x = 18; x < width; x++) person[y * width + x] = 255
+  const points = Array.from({ length: 478 }, () => ({ x: 28, y: 8 }))
+  const stroke = { mode: "shrink" as const, x: 28, y: 8, radius: 18, dx: 0, dy: 0, power: 1 }
+  const field = warpField(width, height, [{ points, shape: identityFaceAdjust().shape, person }], 1, [stroke])
+  const line = (8 * width + 14) * 2
+  const cheek = (8 * width + 24) * 2
+  assert.equal(field.data[line], 0)
+  assert.equal(field.data[line + 1], 0)
+  assert.ok(Math.abs(field.data[cheek]) > 0)
+})
+
 test("a liquify push moves the center and leaves a far pixel alone", () => {
   const center = liquifyAt(10, 10, [{ mode: "push", x: 10, y: 10, radius: 8, dx: 4, dy: 0 }])
   const far = liquifyAt(40, 40, [{ mode: "push", x: 10, y: 10, radius: 8, dx: 4, dy: 0 }])

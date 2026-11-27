@@ -20,10 +20,22 @@ test("a cutout clears the background and a photo replaces only that part", () =>
 })
 
 test("a flower sticker covers its center and not a far corner", () => {
-  assert.ok(STICKER_KINDS.length >= 20)
+  assert.ok(STICKER_KINDS.length >= 40)
   assert.equal(stickerContains("flower", 0, 0), true)
   assert.equal(stickerContains("flower", 2, 2), false)
   assert.equal(stickerContains("cat", 0, 0), true)
+  for (const kind of STICKER_KINDS.slice(20)) {
+    let covered = 0
+    for (let y = -0.9; y <= 0.9; y += 0.1) {
+      for (let x = -0.9; x <= 0.9; x += 0.1) if (stickerContains(kind, x, y)) covered += 1
+    }
+    assert.ok(covered >= 8, kind)
+    assert.equal(stickerContains(kind, 2, 2), false)
+  }
+  assert.equal(stickerContains("ears", 0, -0.4), false)
+  assert.equal(stickerContains("ears", 0.42, -0.4), true)
+  assert.equal(stickerContains("hearts", 0, 0), false)
+  assert.equal(stickerContains("hearts", -0.38, 0.02), true)
 })
 
 test("a backdrop color replaces only the pixels outside the person", () => {

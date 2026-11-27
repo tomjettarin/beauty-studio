@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { renderCpu, type Image } from "./composite"
+import { renderCpu, renderExport, renderPreview, type Image } from "./composite"
 import { fillFacesIfEmpty } from "./recipe"
 import { warpField } from "./warp"
 import { emptyRecipe } from "./types"
-import { FACE_OVAL, LEFT_EYE, OUTER_LIP, RIGHT_EYE } from "./topology"
+import { FACE_OVAL, FOREHEAD, LEFT_EYE, OUTER_LIP, RIGHT_EYE } from "./topology"
 
 function noisyImage(size: number): Image {
   const rgba = new Uint8ClampedArray(size * size * 4)
@@ -180,6 +180,58 @@ test("a heart sticker and a text layer are painted onto the photo", () => {
   assert.equal(darkNear(16, 16, 8), true)
   assert.equal(darkNear(32, 32, 8), true)
   assert.equal(out.rgba[0], 255)
+})
+
+test("a sticker anchored to the face stays on the face after crop", () => {
+  const width = 40
+  const height = 80
+  const rgba = new Uint8ClampedArray(width * height * 4)
+  rgba.fill(210)
+  for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255
+  const points = Array.from({ length: 478 }, () => ({ x: 20, y: 40 }))
+  points[FOREHEAD] = { x: 20, y: 18 }
+  points[33] = { x: 12, y: 30 }
+  points[263] = { x: 28, y: 30 }
+  points[152] = { x: 20, y: 52 }
+  const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
+  recipe.frame = { turns: 0, flipX: false, crop: { x: 0, y: 0.1, w: 1, h: 0.5 } }
+  recipe.stickers = [{ id: "h", kind: "heart", anchor: "forehead", dx: 0, dy: 0, scale: 80, face: 0 }]
+  const out = renderExport({ width, height, rgba }, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
+  const localY = 18 - Math.round(0.1 * height)
+  const pixel = (localY * out.width + 20) * 4
+  assert.ok(out.rgba[pixel] > 160)
+  assert.ok(out.rgba[pixel] - out.rgba[pixel + 1] > 40)
+})
+
+test("a downscaled export matches the preview for crop, frame, stickers, and text", () => {
+  const width = 48
+  const height = 72
+  const rgba = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0; i < width * height; i++) {
+    rgba[i * 4] = 180
+    rgba[i * 4 + 1] = 140
+    rgba[i * 4 + 2] = 120
+    rgba[i * 4 + 3] = 255
+  }
+  const points = Array.from({ length: 478 }, () => ({ x: 24, y: 30 }))
+  points[FOREHEAD] = { x: 24, y: 16 }
+  points[33] = { x: 14, y: 28 }
+  points[263] = { x: 34, y: 28 }
+  points[152] = { x: 24, y: 48 }
+  const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
+  recipe.frame = { turns: 0, flipX: false, crop: { x: 0.05, y: 0.08, w: 0.9, h: 0.7 } }
+  recipe.border = "polaroid"
+  recipe.stickers = [{ id: "h", kind: "heart", anchor: "forehead", dx: 0, dy: 0, scale: 60, face: 0 }]
+  recipe.texts = [{ id: "t", body: "A", x: 0, y: 10, size: 40, hex: "#ffffff", outline: true }]
+  const faces = [{ points, adjust: recipe.faces[0], score: 1, person: null }]
+  const source = { width, height, rgba }
+  const exported = renderExport(source, faces, recipe)
+  const preview = renderPreview(source, faces, recipe)
+  assert.equal(preview.width, exported.width)
+  assert.equal(preview.height, exported.height)
+  let diff = 0
+  for (let i = 0; i < exported.rgba.length; i++) if (exported.rgba[i] !== preview.rgba[i]) diff += 1
+  assert.equal(diff, 0)
 })
 
 test("light still changes a faceless photo", () => {

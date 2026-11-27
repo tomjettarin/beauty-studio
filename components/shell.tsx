@@ -7,12 +7,11 @@ import { createDetector, createHairSegmenter, createSegmenter, listedFaces } fro
 import { hairMaskFromResult } from "../lib/hair"
 import { drawPreview } from "../lib/gl"
 import { fitLongEdge } from "../lib/ingest"
-import { idCrop, identityCurve, identityFinish } from "../lib/finish"
+import { cropKeepingFace, idCrop, identityCurve, identityFinish } from "../lib/finish"
 import { parseCube } from "../lib/lut"
 import { clipStickers, clipTexts, pickLayer, setPhotoBackdrop, stickerContains, stickerPose, textBox } from "../lib/overlay"
 import { collage, idSheet } from "../lib/sheet"
 import { zipFiles } from "../lib/zip"
-import { framedSize } from "../lib/frame"
 import { fadePoints, livePreviewSize, scaleAdjust, smoothPoints } from "../lib/live"
 import { applyLook, type LookId } from "../lib/looks"
 import { stickerShade } from "../lib/sticker-art"
@@ -32,7 +31,7 @@ import {
   writeAdjust,
 } from "../lib/studio"
 import { quietThirdPartyLogs } from "../lib/quiet"
-import { NOSE_TIP, interocular, type Point } from "../lib/topology"
+import { CHIN, FOREHEAD, NOSE_TIP, interocular, type Point } from "../lib/topology"
 
 quietThirdPartyLogs()
 import { STUDIO_LIMITS, clampMilli, emptyRecipe, identityFaceAdjust, type ColorBands, type FaceAdjust, type Recipe, type StickerKind } from "../lib/types"
@@ -100,7 +99,9 @@ export function Shell() {
   const [target, setTarget] = useState<number | "all">("all")
   const [notice, setNotice] = useState<string | null>(null)
   const [tool, setTool] = useState<"pick" | "heal" | "push" | "shrink" | "expand">("pick")
-  const [brushSize, setBrushSize] = useState(12)
+  const [brushSize, setBrushSize] = useState(8)
+  const [shapeTab, setShapeTab] = useState(false)
+  const [protectBg, setProtectBg] = useState(true)
   const [brushStrength, setBrushStrength] = useState(80)
   const [selected, setSelected] = useState<{ kind: "sticker" | "text"; id: string } | null>(null)
   const [lifted, setLifted] = useState<string | null>(null)
@@ -412,7 +413,7 @@ export function Shell() {
     const current = loadedRef.current
     if (!current) return
     const recipe = draftRef.current
-    const out = renderCpu(current.original, renderFaces(current, recipe), recipe, current.hair)
+    const out = renderStill(current, recipe)
     const bytes = await encodeInBrowser(out, mime)
     const blob = new Blob([new Uint8Array(bytes)], { type: mime })
     const url = URL.createObjectURL(blob)
@@ -461,7 +462,7 @@ export function Shell() {
   async function onSheet() {
     const current = loadedRef.current
     if (!current) return
-    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current, current.hair)
+    const out = renderStill(current, draftRef.current)
     const sheet = idSheet(out, 2, 2)
     const bytes = await encodeInBrowser(sheet, "image/png")
     downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "id-sheet.png")
@@ -470,7 +471,7 @@ export function Shell() {
   async function onZip() {
     const current = loadedRef.current
     if (!current) return
-    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current, current.hair)
+    const out = renderStill(current, draftRef.current)
     const png = new Uint8Array(await encodeInBrowser(out, "image/png"))
     const jpeg = new Uint8Array(await encodeInBrowser(out, "image/jpeg"))
     const zipped = zipFiles([
@@ -494,7 +495,7 @@ export function Shell() {
     if (tool === "push" || tool === "shrink" || tool === "expand") {
       push({
         ...draftRef.current,
-        liquify: [...(draftRef.current.liquify ?? []), { mode: tool, x: nx, y: ny, radius, dx: tool === "push" ? 0.14 : 0, dy: 0, power }],
+        liquify: [...(draftRef.current.liquify ?? []), { mode: tool, x: nx, y: ny, radius, dx: tool === "push" ? 0.14 : 0, dy: 0, power, protect: protectBg }],
       })
     }
   }
@@ -668,7 +669,7 @@ export function Shell() {
                   glRef={glRef}
                   onHoldStart={() => setComparing(true)}
                   onHoldEnd={() => setComparing(false)}
-                  brushRadius={tool === "pick" ? 0 : brushSize / 100}
+                  brushRadius={shapeTab && tool !== "pick" ? brushSize / 100 : 0}
                   onPick={() => undefined}
                   onBrush={tool === "pick" ? undefined : onBrush}
                 />
@@ -681,7 +682,7 @@ export function Shell() {
                 height={loaded.framed.height}
                 canvasRef={canvasRef}
                 glRef={glRef}
-                brushRadius={tool === "pick" ? 0 : brushSize / 100}
+                brushRadius={shapeTab && tool !== "pick" ? brushSize / 100 : 0}
                 onHoldStart={() => setComparing(true)}
                 onHoldEnd={() => setComparing(false)}
                 onPick={(x, y) => {
@@ -756,8 +757,15 @@ export function Shell() {
             onId={(ratioW, ratioH) => {
               const photo = loadedRef.current
               if (!photo) return
-              const size = framedSize(photo.original.width, photo.original.height, { ...draftRef.current.frame, crop: null })
-              void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop: idCrop(size.width, size.height, ratioW, ratioH) } })
+              const face = photo.faces[0]
+              const local = face
+                ? cropKeepingFace(photo.framed.width, photo.framed.height, ratioW, ratioH, face.points[FOREHEAD].y, face.points[CHIN].y, interocular(face.points) * 0.9)
+                : idCrop(photo.framed.width, photo.framed.height, ratioW, ratioH)
+              const base = draftRef.current.frame.crop
+              const crop = base && base.w > 0 && base.h > 0
+                ? { x: base.x + local.x * base.w, y: base.y + local.y * base.h, w: local.w * base.w, h: local.h * base.h }
+                : local
+              void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop } })
             }}
             onBackdrop={(hex) => push({ ...draftRef.current, backgroundHex: hex })}
             onTurn={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, turns: nextTurn(draftRef.current.frame.turns) } })}
@@ -793,6 +801,9 @@ export function Shell() {
             brushStrength={brushStrength}
             onBrushSize={setBrushSize}
             onBrushStrength={setBrushStrength}
+            protectBackground={protectBg}
+            onProtect={setProtectBg}
+            onTab={(tab) => setShapeTab(tab === "รูปหน้า")}
             onHair={(hex, amount, phase) => slide({ ...draftRef.current, hair: { hex, amount } }, phase)}
             onBorder={(id) => push({ ...draftRef.current, border: id })}
             onLut={(id) => push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: id, cube: null } })}
@@ -1018,6 +1029,11 @@ function nextTurn(turns: Recipe["frame"]["turns"]): Recipe["frame"]["turns"] {
 
 function sameRecipe(a: Recipe, b: Recipe): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function renderStill(photo: Loaded, recipe: Recipe) {
+  const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
+  return renderCpu(photo.framed, renderFaces(photo, recipe), baked, photo.hair)
 }
 
 function renderFaces(photo: Loaded, recipe: Recipe): RenderFace[] {

@@ -47,6 +47,26 @@ export const STICKER_KINDS = [
   "camera",
   "lips",
   "cat",
+  "ears",
+  "blushmark",
+  "hearts",
+  "sparkles",
+  "ribbon",
+  "butterfly",
+  "cherry",
+  "bunny",
+  "halo",
+  "rose",
+  "lipstick",
+  "pearl",
+  "candy",
+  "bear",
+  "wing",
+  "confetti",
+  "tiara",
+  "wink",
+  "strawberry",
+  "clover",
 ] as const
 
 export type StickerKind = (typeof STICKER_KINDS)[number]
@@ -110,6 +130,7 @@ export type LiquifyStroke = {
   dx: number
   dy: number
   power?: number
+  protect?: boolean
 }
 
 export type HairTint = { hex: string; amount: Milli }

@@ -25,6 +25,20 @@ export function hueShift(pixel: Rgb, hue: number): Rgb {
   }
 }
 
+export function cropKeepingFace(width: number, height: number, ratioW: number, ratioH: number, foreheadY: number, chinY: number, pad: number): Crop {
+  const crop = idCrop(width, height, ratioW, ratioH)
+  const top = Math.max(0, foreheadY - pad) / height
+  let y = top < crop.y ? top : crop.y
+  if (y < 0) y = 0
+  if (y + crop.h > 1) y = Math.max(0, 1 - crop.h)
+  const bottom = Math.min(height, chinY + pad) / height
+  if (bottom > y + crop.h && top >= y) {
+    const lifted = Math.min(y, Math.max(0, bottom - crop.h))
+    if (lifted <= top) y = lifted
+  }
+  return { ...crop, y }
+}
+
 export function idCrop(width: number, height: number, ratioW: number, ratioH: number): Crop {
   const target = ratioW / ratioH
   const image = width / height

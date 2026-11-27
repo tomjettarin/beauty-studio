@@ -17,8 +17,15 @@ export const BORDERS = [
 
 export type BorderId = (typeof BORDERS)[number]["id"]
 
+export function borderInset(width: number, height: number, id: string | null): { left: number; top: number; right: number; bottom: number } {
+  if (id !== "polaroid") return { left: 0, top: 0, right: 0, bottom: 0 }
+  const side = Math.max(2, Math.round(Math.min(width, height) * 0.04))
+  return { left: side, top: side, right: side, bottom: side * 4 }
+}
+
 export function paintBorder(image: Bitmap, id: string | null): Bitmap {
   if (!id || !BORDERS.some((item) => item.id === id)) return image
+  if (id === "polaroid") return mountPolaroid(image)
   const border = id as BorderId
   const rgba = new Uint8ClampedArray(image.rgba)
   const width = image.width
@@ -35,6 +42,45 @@ export function paintBorder(image: Bitmap, id: string | null): Bitmap {
     }
   }
   return { width, height, rgba }
+}
+
+function mountPolaroid(image: Bitmap): Bitmap {
+  const pad = borderInset(image.width, image.height, "polaroid")
+  const rgba = new Uint8ClampedArray(image.width * image.height * 4)
+  rgba.fill(255)
+  const contentW = image.width - pad.left - pad.right
+  const contentH = image.height - pad.top - pad.bottom
+  for (let y = 0; y < contentH; y++) {
+    for (let x = 0; x < contentW; x++) {
+      const sx = ((x + 0.5) / contentW) * image.width - 0.5
+      const sy = ((y + 0.5) / contentH) * image.height - 0.5
+      const color = bilinear(image, sx, sy)
+      const at = ((y + pad.top) * image.width + x + pad.left) * 4
+      rgba[at] = color[0]
+      rgba[at + 1] = color[1]
+      rgba[at + 2] = color[2]
+      rgba[at + 3] = color[3]
+    }
+  }
+  return { width: image.width, height: image.height, rgba }
+}
+
+function bilinear(image: Bitmap, x: number, y: number): [number, number, number, number] {
+  const x0 = Math.max(0, Math.min(image.width - 1, Math.floor(x)))
+  const y0 = Math.max(0, Math.min(image.height - 1, Math.floor(y)))
+  const x1 = Math.max(0, Math.min(image.width - 1, x0 + 1))
+  const y1 = Math.max(0, Math.min(image.height - 1, y0 + 1))
+  const tx = x <= 0 || x >= image.width - 1 ? 0 : x - Math.floor(x)
+  const ty = y <= 0 || y >= image.height - 1 ? 0 : y - Math.floor(y)
+  const sample = (px: number, py: number) => {
+    const at = (py * image.width + px) * 4
+    return [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2], image.rgba[at + 3]]
+  }
+  const a = sample(x0, y0)
+  const b = sample(x1, y0)
+  const c = sample(x0, y1)
+  const d = sample(x1, y1)
+  return [0, 1, 2, 3].map((channel) => Math.round(a[channel] * (1 - tx) * (1 - ty) + b[channel] * tx * (1 - ty) + c[channel] * (1 - tx) * ty + d[channel] * tx * ty)) as [number, number, number, number]
 }
 
 function colorFor(id: BorderId): [number, number, number] {

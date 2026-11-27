@@ -11,7 +11,7 @@ import {
   type Point,
 } from "./topology"
 import { decontaminate, refineMatte } from "./matte"
-import { stickerShade } from "./sticker-art"
+import { stickerCovers, stickerShade } from "./sticker-art"
 import { STUDIO_LIMITS, type Recipe, type Sticker, type StickerKind, type TextLayer } from "./types"
 
 type Bitmap = { width: number; height: number; rgba: Uint8ClampedArray }
@@ -348,6 +348,8 @@ function fontNamed(id: string): string {
 }
 
 export function stickerContains(kind: StickerKind, x: number, y: number): boolean {
+  const extra = stickerCovers(kind, x, y)
+  if (extra !== null) return extra
   if (kind === "flower") return Math.hypot(x, y) < 0.35 || Math.hypot(x - 0.45, y) < 0.28 || Math.hypot(x + 0.45, y) < 0.28 || Math.hypot(x, y - 0.45) < 0.28 || Math.hypot(x, y + 0.45) < 0.28
   if (kind === "moon") return Math.hypot(x, y) < 0.7 && Math.hypot(x - 0.35, y - 0.1) > 0.55
   if (kind === "sun") return Math.hypot(x, y) < 0.35 || (Math.abs(x) < 0.08 && Math.abs(y) < 0.9) || (Math.abs(y) < 0.08 && Math.abs(x) < 0.9)
