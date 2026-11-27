@@ -35,14 +35,14 @@ export function liquifyAt(x: number, y: number, strokes: LiquifyStroke[]): { dx:
   for (const stroke of strokes) {
     const distance = Math.hypot(x - stroke.x, y - stroke.y)
     if (distance >= stroke.radius || stroke.radius <= 0) continue
-    const weight = (1 - distance / stroke.radius) ** 2
+    const weight = (1 - distance / stroke.radius) ** 2 * (stroke.power ?? 1)
     if (stroke.mode === "push") {
       dx += stroke.dx * weight
       dy += stroke.dy * weight
     } else {
       const sign = stroke.mode === "shrink" ? 1 : -1
-      dx += (stroke.x - x) * sign * weight * 0.35
-      dy += (stroke.y - y) * sign * weight * 0.35
+      dx += (stroke.x - x) * sign * weight * 0.55
+      dy += (stroke.y - y) * sign * weight * 0.55
     }
   }
   return { dx, dy }

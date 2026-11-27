@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { clipStickers, clipTexts, compositeBackground, cutoutPerson, paintBackdrop, paintPhotoBackdrop, stickerContains, stickerPose } from "./overlay"
+import { stickerShade } from "./sticker-art"
+import { clipStickers, clipTexts, compositeBackground, cutoutPerson, paintBackdrop, paintPhotoBackdrop, paintScene, pickLayer, stickerContains, stickerPose } from "./overlay"
+import { emptyRecipe } from "./types"
 import { STICKER_KINDS } from "./types"
 import { STUDIO_LIMITS } from "./types"
 
@@ -72,4 +74,46 @@ test("stickers and texts stop at the studio limits", () => {
   }))
   assert.equal(clipStickers(stickers).length, STUDIO_LIMITS.maxStickers)
   assert.equal(clipTexts(texts).length, STUDIO_LIMITS.maxTexts)
+})
+
+test("illustrated stickers use more than one color", () => {
+  const face = stickerShade("cat", 0, 0.2)
+  const eye = stickerShade("cat", 0.15, 0.02)
+  const heart = stickerShade("heart", 0, 0)
+  assert.notEqual(face.r, eye.r)
+  assert.notEqual(heart.r, face.r)
+})
+
+test("white text with an outline leaves a dark edge", () => {
+  const width = 80
+  const height = 40
+  const rgba = new Uint8ClampedArray(width * height * 4)
+  rgba.fill(255)
+  const recipe = emptyRecipe()
+  recipe.texts = [{ id: "t", body: "A", x: 0, y: 0, size: 50, hex: "#ffffff", outline: true, shadow: true }]
+  const out = paintScene({ width, height, rgba }, [], recipe)
+  let dark = 0
+  for (let i = 0; i < out.rgba.length; i += 4) if (out.rgba[i] < 80) dark += 1
+  assert.ok(dark > 0)
+})
+
+test("a sticker can be grabbed, scaled, and rotated from its handles", () => {
+  const points = Array.from({ length: 478 }, () => ({ x: 40, y: 40 }))
+  points[1] = { x: 40, y: 40 }
+  points[33] = { x: 20, y: 40 }
+  points[263] = { x: 60, y: 40 }
+  const sticker = { id: "s", kind: "heart" as const, anchor: "nose" as const, dx: 0, dy: 0, scale: 100, turn: 0, face: 0 as const }
+  const pose = stickerPose(points, sticker)
+  const selected = { kind: "sticker" as const, id: "s" }
+  const faces = [{ points }]
+  const body = pickLayer(80, 80, faces, [sticker], [], pose.x, pose.y, selected)
+  assert.equal(body?.mode, "move")
+  const corner = pose.rotation + Math.PI / 4
+  const scale = pickLayer(80, 80, faces, [sticker], [], pose.x + Math.cos(corner) * pose.size, pose.y + Math.sin(corner) * pose.size, selected)
+  assert.equal(scale?.mode, "scale")
+  const up = pose.rotation - Math.PI / 2
+  const rotate = pickLayer(80, 80, faces, [sticker], [], pose.x + Math.cos(up) * pose.size * 1.35, pose.y + Math.sin(up) * pose.size * 1.35, selected)
+  assert.equal(rotate?.mode, "rotate")
+  const turned = stickerPose(points, { ...sticker, turn: Math.PI / 2 })
+  assert.ok(Math.abs(turned.rotation - pose.rotation - Math.PI / 2) < 1e-6)
 })

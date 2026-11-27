@@ -39,6 +39,7 @@ export function framedOriginal(recipe: Recipe): Recipe {
     border: null,
     spots: [],
     liquify: [],
+    hair: null,
     stickers: [],
     texts: [],
   }

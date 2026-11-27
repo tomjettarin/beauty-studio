@@ -1,6 +1,8 @@
 import {
   FACE_LANDMARKER_BYTES,
   FACE_LANDMARKER_URL,
+  HAIR_SEGMENTER_BYTES,
+  HAIR_SEGMENTER_URL,
   SELFIE_SEGMENTER_BYTES,
   SELFIE_SEGMENTER_URL,
   VISION_WASM_URL,
@@ -67,5 +69,17 @@ export async function createSegmenter(mode: "IMAGE" | "VIDEO" = "IMAGE") {
     baseOptions: { modelAssetBuffer },
     runningMode: mode,
     outputCategoryMask: true,
+  })
+}
+
+export async function createHairSegmenter(mode: "IMAGE" | "VIDEO" = "IMAGE") {
+  const vision = await import("@mediapipe/tasks-vision")
+  const files = await vision.FilesetResolver.forVisionTasks(VISION_WASM_URL)
+  const modelAssetBuffer = await loadCheckedAsset(HAIR_SEGMENTER_BYTES, () => fetchBytes(HAIR_SEGMENTER_URL))
+  return vision.ImageSegmenter.createFromOptions(files, {
+    baseOptions: { modelAssetBuffer },
+    runningMode: mode,
+    outputCategoryMask: true,
+    outputConfidenceMasks: true,
   })
 }

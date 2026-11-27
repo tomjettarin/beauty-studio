@@ -45,6 +45,11 @@ type PanelsProps = {
   onApplyPreset: (preset: Preset) => void
   tool: "pick" | "heal" | "push" | "shrink" | "expand"
   onTool: (tool: "pick" | "heal" | "push" | "shrink" | "expand") => void
+  brushSize: number
+  brushStrength: number
+  onBrushSize: (value: number) => void
+  onBrushStrength: (value: number) => void
+  onHair: (hex: string, amount: number, phase: SliderPhase) => void
   onBorder: (id: string | null) => void
   onLut: (id: string | null) => void
   onCube: (text: string) => void
@@ -197,6 +202,16 @@ function Makeup({ face, locked, ...props }: PanelsProps & { face: FaceAdjust; lo
       <Slider label="คิ้ว" min={0} max={100} value={face.makeup.brow} onChange={(value, phase) => props.onUnitMakeup("brow", value, phase)} />
       <Slider label="ฟันขาว" min={0} max={100} value={face.makeup.teeth} onChange={(value, phase) => props.onUnitMakeup("teeth", value, phase)} />
       <Slider label="ตาใส" min={0} max={100} value={face.makeup.eyeBright} onChange={(value, phase) => props.onUnitMakeup("eyeBright", value, phase)} />
+      <label className="flex items-center justify-between text-sm">
+        สีผม
+        <input
+          type="color"
+          value={props.recipe.hair?.hex ?? "#6b3a22"}
+          aria-label="สีผม"
+          onChange={(event) => props.onHair(event.target.value, props.recipe.hair?.amount ?? 70, "commit")}
+        />
+      </label>
+      <Slider label="ปริมาณสีผม" min={0} max={100} value={props.recipe.hair?.amount ?? 0} onChange={(value, phase) => props.onHair(props.recipe.hair?.hex ?? "#6b3a22", value, phase)} />
     </fieldset>
   )
 }
@@ -316,7 +331,9 @@ function ShapePanel({ face, locked, ...props }: PanelsProps & { face: FaceAdjust
           </button>
         ))}
       </div>
-      <p className="text-sm text-[#415062]">ลบจุดและปัดรูปร่างใช้บนรูป กดค้างที่รูปเพื่อเทียบก่อนหลัง</p>
+      <Slider label="ขนาดแปรง" min={4} max={28} value={props.brushSize} onChange={(value) => props.onBrushSize(value)} />
+      <Slider label="น้ำหนัก" min={20} max={100} value={props.brushStrength} onChange={(value) => props.onBrushStrength(value)} />
+      <p className="text-sm text-[#415062]">แตะบนรูปเพื่อลบจุดหรือปัดรูปร่าง วงกลมบนรูปคือขนาดแปรง และไม่ถูกบันทึกตอนส่งออก</p>
     </fieldset>
   )
 }
@@ -435,6 +452,15 @@ function TextPanel(props: PanelsProps) {
             สี
             <input type="color" value={text.hex} aria-label={`สีข้อความ ${text.body}`} onChange={(event) => props.onText(text.id, { hex: event.target.value }, "commit")} />
           </label>
+          <div className="flex gap-2">
+            <button type="button" className={text.outline ? chipOn : chip} onClick={() => props.onText(text.id, { outline: !text.outline }, "commit")}>
+              เส้นขอบ
+            </button>
+            <button type="button" className={text.shadow ? chipOn : chip} onClick={() => props.onText(text.id, { shadow: !text.shadow }, "commit")}>
+              เงา
+            </button>
+          </div>
+          <p className="text-sm text-[#415062]">ลากข้อความบนรูปได้</p>
         </div>
       ))}
     </div>
@@ -467,6 +493,7 @@ const STICKER_LABELS: Record<(typeof STICKER_KINDS)[number], string> = {
 function StickerPanel(props: PanelsProps) {
   return (
     <div className="space-y-4">
+      <p className="text-sm text-[#415062]">แตะสติกเกอร์บนรูปแล้วลาก จุดขาวคือย่อขยาย จุดบนคือหมุน</p>
       <div className="flex flex-wrap gap-2">
         {STICKER_KINDS.map((kind) => (
           <button key={kind} type="button" className={chip} onClick={() => props.onAddSticker(kind)}>

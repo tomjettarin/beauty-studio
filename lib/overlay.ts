@@ -10,6 +10,8 @@ import {
   interocular,
   type Point,
 } from "./topology"
+import { decontaminate, refineMatte } from "./matte"
+import { stickerShade } from "./sticker-art"
 import { STUDIO_LIMITS, type Recipe, type Sticker, type StickerKind, type TextLayer } from "./types"
 
 type Bitmap = { width: number; height: number; rgba: Uint8ClampedArray }
@@ -39,7 +41,9 @@ export function stickerPose(points: Point[], sticker: Sticker): { x: number; y: 
     x: anchor.x + sticker.dx * span,
     y: anchor.y + sticker.dy * span,
     size: span * (0.12 + (sticker.scale / 100) * 0.28),
-    rotation: Math.atan2(points[RIGHT_EYE_OUTER].y - points[LEFT_EYE_OUTER].y, points[RIGHT_EYE_OUTER].x - points[LEFT_EYE_OUTER].x),
+    rotation:
+      Math.atan2(points[RIGHT_EYE_OUTER].y - points[LEFT_EYE_OUTER].y, points[RIGHT_EYE_OUTER].x - points[LEFT_EYE_OUTER].x) +
+      (sticker.turn ?? 0),
   }
 }
 
@@ -58,6 +62,68 @@ export function blurSigma(width: number, height: number, blurAmount: number): nu
   return Math.min(width, height) * 0.04 * (blurAmount / 100)
 }
 
+export function pickLayer(
+  width: number,
+  height: number,
+  faces: { points: Point[] }[],
+  stickers: Sticker[],
+  texts: TextLayer[],
+  x: number,
+  y: number,
+  selected: { kind: "sticker" | "text"; id: string } | null,
+): { kind: "sticker" | "text"; id: string; mode: "move" | "scale" | "rotate" } | null {
+  if (selected?.kind === "sticker") {
+    const sticker = stickers.find((item) => item.id === selected.id)
+    const points = sticker ? pointsFor(faces, sticker.face) : null
+    if (sticker && points) {
+      const pose = stickerPose(points, sticker)
+      const handle = Math.max(12, pose.size * 0.28)
+      const up = pose.rotation - Math.PI / 2
+      if (Math.hypot(x - (pose.x + Math.cos(up) * pose.size * 1.35), y - (pose.y + Math.sin(up) * pose.size * 1.35)) <= handle) {
+        return { kind: "sticker", id: sticker.id, mode: "rotate" }
+      }
+      const corner = pose.rotation + Math.PI / 4
+      if (Math.hypot(x - (pose.x + Math.cos(corner) * pose.size), y - (pose.y + Math.sin(corner) * pose.size)) <= handle) {
+        return { kind: "sticker", id: sticker.id, mode: "scale" }
+      }
+    }
+  }
+  for (let index = stickers.length - 1; index >= 0; index--) {
+    const sticker = stickers[index]
+    const points = pointsFor(faces, sticker.face)
+    if (points && stickerHit(points, sticker, x, y)) return { kind: "sticker", id: sticker.id, mode: "move" }
+  }
+  for (let index = texts.length - 1; index >= 0; index--) {
+    const text = texts[index]
+    if (textHit(width, height, text, x, y)) return { kind: "text", id: text.id, mode: "move" }
+  }
+  return null
+}
+
+export function stickerHit(points: Point[], sticker: Sticker, x: number, y: number): boolean {
+  const pose = stickerPose(points, sticker)
+  const unit = pose.size * 0.92
+  if (unit <= 0) return false
+  const dx = x + 0.5 - pose.x
+  const dy = y + 0.5 - pose.y
+  const localX = (dx * Math.cos(-pose.rotation) - dy * Math.sin(-pose.rotation)) / unit
+  const localY = (dx * Math.sin(-pose.rotation) + dy * Math.cos(-pose.rotation)) / unit
+  return stickerContains(sticker.kind, localX, localY)
+}
+
+export function textHit(width: number, height: number, text: TextLayer, x: number, y: number): boolean {
+  if (text.body.length === 0) return false
+  const box = textBox(width, height, text)
+  const halfW = Math.max(box.fontPx, text.body.length * box.fontPx * 0.55)
+  const halfH = box.fontPx * 0.7
+  return Math.abs(x - box.cx) <= halfW && Math.abs(y - box.cy) <= halfH
+}
+
+function pointsFor(faces: { points: Point[] }[], face: Sticker["face"]): Point[] | null {
+  const index = face === "all" ? 0 : face
+  return faces[index]?.points ?? null
+}
+
 export function clipStickers(stickers: Recipe["stickers"]): Recipe["stickers"] {
   return stickers.slice(0, STUDIO_LIMITS.maxStickers)
 }
@@ -72,8 +138,11 @@ export function paintScene(
   recipe: Recipe,
 ): Bitmap {
   const blurred = applyPersonBlur(image, faces, recipe.backgroundBlur)
-  const person = combinedPerson(blurred, faces)
-  const backed = paintBackdrop(blurred, person, recipe.backgroundHex ?? null)
+  const raw = combinedPerson(blurred, faces)
+  const needsEdge = Boolean(recipe.backgroundHex || recipe.backgroundPhoto || recipe.backgroundClear)
+  const person = needsEdge && raw ? refineMatte(blurred, raw) : raw
+  const plate = needsEdge && person ? decontaminate(blurred, person) : blurred
+  const backed = paintBackdrop(plate, person, recipe.backgroundHex ?? null)
   const photo = recipe.backgroundPhoto && photoBackdrop ? paintPhotoBackdrop(backed, person, photoBackdrop) : backed
   const cut = recipe.backgroundClear ? cutoutPerson(photo, person) : photo
   paintStickers(cut, faces, recipe.stickers)
@@ -90,7 +159,7 @@ export function setPhotoBackdrop(image: Bitmap | null) {
 export function cutoutPerson(image: Bitmap, person: Uint8Array | null): Bitmap {
   if (!person || person.length !== image.width * image.height) return image
   const rgba = image.rgba.slice()
-  for (let i = 0; i < person.length; i++) rgba[i * 4 + 3] = person[i] < 24 ? 0 : 255
+  for (let i = 0; i < person.length; i++) rgba[i * 4 + 3] = person[i]
   return { width: image.width, height: image.height, rgba }
 }
 
@@ -166,7 +235,6 @@ function paintStickers(image: Bitmap, faces: { points: Point[] }[], stickers: St
     const points = faces[index]?.points
     if (!points) continue
     const pose = stickerPose(points, sticker)
-    const ink = { r: 156, g: 61, b: 85 }
     for (let y = Math.floor(pose.y - pose.size); y <= pose.y + pose.size; y++) {
       for (let x = Math.floor(pose.x - pose.size); x <= pose.x + pose.size; x++) {
         if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue
@@ -176,6 +244,7 @@ function paintStickers(image: Bitmap, faces: { points: Point[] }[], stickers: St
         const localX = (dx * Math.cos(-pose.rotation) - dy * Math.sin(-pose.rotation)) / unit
         const localY = (dx * Math.sin(-pose.rotation) + dy * Math.cos(-pose.rotation)) / unit
         if (!stickerContains(sticker.kind, localX, localY)) continue
+        const ink = stickerShade(sticker.kind, localX, localY)
         const at = (y * image.width + x) * 4
         image.rgba[at] = ink.r
         image.rgba[at + 1] = ink.g
@@ -197,6 +266,7 @@ function paintTexts(image: Bitmap, texts: TextLayer[]) {
     const box = textBox(image.width, image.height, text)
     const ink = hexBytes(text.hex)
     const scale = box.fontPx / 7
+    const dark = { r: 28, g: 36, b: 48 }
     for (let i = 0; i < text.body.length; i++) {
       const glyph = GLYPHS[text.body[i]] ?? BLOCK
       const originX = box.cx + (i - (text.body.length - 1) / 2) * 6 * scale
@@ -205,11 +275,21 @@ function paintTexts(image: Bitmap, texts: TextLayer[]) {
           if (row[gx] !== "1") continue
           const x = Math.round(originX + (gx - 2) * scale)
           const y = Math.round(box.cy + (gy - 3) * scale)
-          if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue
-          const at = (y * image.width + x) * 4
-          image.rgba[at] = ink.r
-          image.rgba[at + 1] = ink.g
-          image.rgba[at + 2] = ink.b
+          if (text.shadow) stamp(image, x + Math.max(1, Math.round(scale)), y + Math.max(1, Math.round(scale)), dark)
+          if (text.outline) {
+            stamp(image, x - 1, y, dark)
+            stamp(image, x + 1, y, dark)
+            stamp(image, x, y - 1, dark)
+            stamp(image, x, y + 1, dark)
+          }
+        }
+      })
+      glyph.forEach((row, gy) => {
+        for (let gx = 0; gx < row.length; gx++) {
+          if (row[gx] !== "1") continue
+          const x = Math.round(originX + (gx - 2) * scale)
+          const y = Math.round(box.cy + (gy - 3) * scale)
+          stamp(image, x, y, ink)
         }
       })
     }
@@ -226,12 +306,33 @@ function paintSystemText(image: Bitmap, texts: TextLayer[]) {
   context.textBaseline = "middle"
   for (const text of texts) {
     const box = textBox(image.width, image.height, text)
-    context.fillStyle = text.hex
     const chosen = text.font ? fontNamed(text.font) : family
     context.font = `${box.fontPx}px ${chosen}`
+    context.save()
+    if (text.shadow) {
+      context.shadowColor = "rgba(28, 36, 48, 0.65)"
+      context.shadowBlur = box.fontPx * 0.18
+      context.shadowOffsetY = box.fontPx * 0.12
+    }
+    if (text.outline) {
+      context.lineWidth = Math.max(2, box.fontPx * 0.14)
+      context.strokeStyle = "#1c2430"
+      context.lineJoin = "round"
+      context.strokeText(text.body, box.cx, box.cy)
+    }
+    context.fillStyle = text.hex
     context.fillText(text.body, box.cx, box.cy)
+    context.restore()
   }
   image.rgba.set(context.getImageData(0, 0, image.width, image.height).data)
+}
+
+function stamp(image: Bitmap, x: number, y: number, ink: { r: number; g: number; b: number }) {
+  if (x < 0 || y < 0 || x >= image.width || y >= image.height) return
+  const at = (y * image.width + x) * 4
+  image.rgba[at] = ink.r
+  image.rgba[at + 1] = ink.g
+  image.rgba[at + 2] = ink.b
 }
 
 const BLOCK = ["11111", "10001", "10001", "10001", "10001", "10001", "11111"]

@@ -3,18 +3,19 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { encodeInBrowser } from "../lib/encode-browser"
 import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/composite"
-import { createDetector, createSegmenter, listedFaces } from "../lib/detect"
+import { createDetector, createHairSegmenter, createSegmenter, listedFaces } from "../lib/detect"
+import { hairMaskFromResult } from "../lib/hair"
 import { drawPreview } from "../lib/gl"
 import { fitLongEdge } from "../lib/ingest"
 import { idCrop, identityCurve, identityFinish } from "../lib/finish"
 import { parseCube } from "../lib/lut"
-import { setPhotoBackdrop } from "../lib/overlay"
+import { clipStickers, clipTexts, pickLayer, setPhotoBackdrop, stickerContains, stickerPose, textBox } from "../lib/overlay"
 import { collage, idSheet } from "../lib/sheet"
 import { zipFiles } from "../lib/zip"
 import { framedSize } from "../lib/frame"
 import { fadePoints, livePreviewSize, scaleAdjust, smoothPoints } from "../lib/live"
 import { applyLook, type LookId } from "../lib/looks"
-import { clipStickers, clipTexts } from "../lib/overlay"
+import { stickerShade } from "../lib/sticker-art"
 import { previewPixelSize } from "../lib/preview"
 import { applyStoredPreset, commit, redo, undo, upsertPreset, type History, type Preset } from "../lib/recipe"
 import { faceFade, nextDetectInterval, type Euro } from "../lib/runtime"
@@ -31,10 +32,10 @@ import {
   writeAdjust,
 } from "../lib/studio"
 import { quietThirdPartyLogs } from "../lib/quiet"
-import { NOSE_TIP, type Point } from "../lib/topology"
+import { NOSE_TIP, interocular, type Point } from "../lib/topology"
 
 quietThirdPartyLogs()
-import { STUDIO_LIMITS, emptyRecipe, identityFaceAdjust, type ColorBands, type FaceAdjust, type Recipe, type StickerKind } from "../lib/types"
+import { STUDIO_LIMITS, clampMilli, emptyRecipe, identityFaceAdjust, type ColorBands, type FaceAdjust, type Recipe, type StickerKind } from "../lib/types"
 import { studioView } from "../lib/view"
 import { Panels, type SliderPhase } from "./panels"
 import { Stage } from "./stage"
@@ -46,7 +47,26 @@ type Loaded = {
   framed: Image
   faces: Detected[]
   person: Uint8Array | null
+  hair: Uint8Array | null
 }
+
+type LayerDrag = {
+  kind: "sticker" | "text"
+  id: string
+  mode: "move" | "scale" | "rotate"
+  x: number
+  y: number
+  dx: number
+  dy: number
+  scale: number
+  turn: number
+  textX: number
+  textY: number
+}
+
+type Ghost =
+  | { kind: "sticker"; stickerKind: StickerKind; x: number; y: number; size: number; rotation: number }
+  | { kind: "text"; body: string; x: number; y: number; size: number; hex: string; outline?: boolean; shadow?: boolean }
 
 const action =
   "rounded-full bg-[#9c3d55] px-3 py-2 text-sm text-white hover:bg-[#7e3146] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1c2430] disabled:opacity-40"
@@ -60,11 +80,13 @@ export function Shell() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const detectorRef = useRef<Awaited<ReturnType<typeof createDetector>> | null>(null)
   const segmenterRef = useRef<Awaited<ReturnType<typeof createSegmenter>> | null>(null)
+  const hairRef = useRef<Awaited<ReturnType<typeof createHairSegmenter>> | null>(null)
   const loadedRef = useRef<Loaded | null>(null)
   const draftRef = useRef<Recipe>(emptyRecipe())
   const generation = useRef(0)
   const liveDetectorRef = useRef<Awaited<ReturnType<typeof createDetector>> | null>(null)
   const liveSegmenterRef = useRef<Awaited<ReturnType<typeof createSegmenter>> | null>(null)
+  const liveHairRef = useRef<Awaited<ReturnType<typeof createHairSegmenter>> | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const trackRef = useRef<LiveTrack>(emptyTrack())
   const fpsRef = useRef<{ t: number; fps: number }[]>([])
@@ -78,6 +100,15 @@ export function Shell() {
   const [target, setTarget] = useState<number | "all">("all")
   const [notice, setNotice] = useState<string | null>(null)
   const [tool, setTool] = useState<"pick" | "heal" | "push" | "shrink" | "expand">("pick")
+  const [brushSize, setBrushSize] = useState(12)
+  const [brushStrength, setBrushStrength] = useState(80)
+  const [selected, setSelected] = useState<{ kind: "sticker" | "text"; id: string } | null>(null)
+  const [lifted, setLifted] = useState<string | null>(null)
+  const [ghost, setGhost] = useState<Ghost | null>(null)
+  const selectedRef = useRef(selected)
+  const dragRef = useRef<LayerDrag | null>(null)
+  const stageBox = useRef<HTMLDivElement>(null)
+  selectedRef.current = selected
   const [exportOpen, setExportOpen] = useState(false)
   const [cameraError, setCameraError] = useState(false)
   const [stream, setStream] = useState<MediaStream | null>(null)
@@ -96,15 +127,18 @@ export function Shell() {
         if (cancel) return
         const segmenter = await createSegmenter()
         if (cancel) return
+        const hair = await createHairSegmenter()
+        if (cancel) return
         detectorRef.current = detector
         segmenterRef.current = segmenter
+        hairRef.current = hair
         setModel("ready")
         const photo = loadedRef.current
         if (photo && photo.faces.length === 0) {
           const detected = await readFaces(photo.framed)
           if (cancel || detected.faces.length === 0) return
           const next = { ...draftRef.current, faces: Array.from({ length: detected.faces.length }, () => identityFaceAdjust()) }
-          const updated = { ...photo, faces: detected.faces, person: detected.person }
+          const updated = { ...photo, faces: detected.faces, person: detected.person, hair: detected.hair }
           loadedRef.current = updated
           draftRef.current = next
           setLoaded(updated)
@@ -148,13 +182,22 @@ export function Shell() {
     let cancel = false
     const handle = requestAnimationFrame(() => {
       if (cancel) return
-      paint(canvas, glRef.current, current, comparing ? framedOriginal(draft) : draft, dragging && !comparing)
+      const shown = lifted
+        ? {
+            ...(comparing ? framedOriginal(draft) : draft),
+            stickers: (comparing ? framedOriginal(draft) : draft).stickers.filter((item) => item.id !== lifted),
+            texts: (comparing ? framedOriginal(draft) : draft).texts.filter((item) => item.id !== lifted),
+          }
+        : comparing
+          ? framedOriginal(draft)
+          : draft
+      paint(canvas, glRef.current, current, shown, dragging && !comparing)
     })
     return () => {
       cancel = true
       cancelAnimationFrame(handle)
     }
-  }, [loaded, draft, dragging, comparing, stream])
+  }, [loaded, draft, dragging, comparing, stream, lifted])
 
   useEffect(() => {
     if (!live || !stream) return
@@ -165,7 +208,7 @@ export function Shell() {
       const canvas = canvasRef.current
       const detector = liveDetectorRef.current
       if (video && canvas && detector && video.readyState >= 2 && video.videoWidth > 0) {
-        stepLive(video, canvas, detector, liveSegmenterRef.current, draftRef.current, comparing, trackRef.current, fpsRef, frameRef, now)
+        stepLive(video, canvas, detector, liveSegmenterRef.current, liveHairRef.current, draftRef.current, comparing, trackRef.current, fpsRef, frameRef, now)
       }
       requestAnimationFrame(tick)
     }
@@ -206,6 +249,11 @@ export function Shell() {
     }
     setNotice(null)
     setCameraError(false)
+    setPhotoBackdrop(null)
+    setTool("pick")
+    setSelected(null)
+    setLifted(null)
+    setGhost(null)
     stopCamera()
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" })
     const fitted = bitmapToImage(bitmap)
@@ -220,16 +268,16 @@ export function Shell() {
     const framed = frameImage(fitted.image, recipe)
     const detected = await readFaces(framed)
     const next = fillDetected(recipe, detected.faces.length)
-    const photo = { id, original: fitted.image, framed, faces: detected.faces, person: detected.person }
+    const photo = { id, original: fitted.image, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
     loadedRef.current = photo
     setLoaded(photo)
     push(next)
     if (fitted.notice) setNotice(fitted.notice)
   }
 
-  async function readFaces(image: Image): Promise<{ faces: Detected[]; person: Uint8Array | null }> {
+  async function readFaces(image: Image): Promise<{ faces: Detected[]; person: Uint8Array | null; hair: Uint8Array | null }> {
     const detector = detectorRef.current
-    if (!detector) return { faces: [], person: null }
+    if (!detector) return { faces: [], person: null, hair: null }
     const canvas = imageToCanvas(image)
     const found = detector.detect(canvas)
     const faces = listedFaces(
@@ -242,6 +290,7 @@ export function Shell() {
       })),
     )
     let person: Uint8Array | null = null
+    let hair: Uint8Array | null = null
     const segmenter = segmenterRef.current
     const nose = faces[0]?.points[NOSE_TIP]
     if (segmenter && nose) {
@@ -253,7 +302,12 @@ export function Shell() {
         mask.close()
       }
     }
-    return { faces, person }
+    const hairSegmenter = hairRef.current
+    if (hairSegmenter && nose) {
+      const segmented = hairSegmenter.segment(canvas)
+      hair = hairMaskFromResult(image.width, image.height, segmented)
+    }
+    return { faces, person, hair }
   }
 
   async function reframe(next: Recipe) {
@@ -263,7 +317,7 @@ export function Shell() {
     const framed = frameImage(current.original, next)
     const detected = await readFaces(framed)
     if (token !== generation.current) return
-    const photo = { ...current, framed, faces: detected.faces, person: detected.person }
+    const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
     loadedRef.current = photo
     setLoaded(photo)
     const faces = detected.faces.length === next.faces.length ? next.faces : Array.from({ length: detected.faces.length }, () => identityFaceAdjust())
@@ -295,6 +349,7 @@ export function Shell() {
       setStream(next)
       liveDetectorRef.current = await createDetector("VIDEO")
       liveSegmenterRef.current = await createSegmenter("VIDEO")
+      liveHairRef.current = await createHairSegmenter("VIDEO")
       if (draftRef.current.faces.length === 0) push({ ...draftRef.current, faces: [identityFaceAdjust()] })
       setLive(true)
     } catch (error) {
@@ -319,6 +374,7 @@ export function Shell() {
       image,
       detected.faces.map((face) => ({ points: face.points, score: face.score, person: detected.person, adjust: shared })),
       recipe,
+      detected.hair,
     )
     const bytes = await encodeInBrowser(out, "image/png")
     downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "studio.png")
@@ -356,7 +412,7 @@ export function Shell() {
     const current = loadedRef.current
     if (!current) return
     const recipe = draftRef.current
-    const out = renderCpu(current.original, renderFaces(current, recipe), recipe)
+    const out = renderCpu(current.original, renderFaces(current, recipe), recipe, current.hair)
     const bytes = await encodeInBrowser(out, mime)
     const blob = new Blob([new Uint8Array(bytes)], { type: mime })
     const url = URL.createObjectURL(blob)
@@ -405,7 +461,7 @@ export function Shell() {
   async function onSheet() {
     const current = loadedRef.current
     if (!current) return
-    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current)
+    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current, current.hair)
     const sheet = idSheet(out, 2, 2)
     const bytes = await encodeInBrowser(sheet, "image/png")
     downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "id-sheet.png")
@@ -414,7 +470,7 @@ export function Shell() {
   async function onZip() {
     const current = loadedRef.current
     if (!current) return
-    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current)
+    const out = renderCpu(current.original, renderFaces(current, draftRef.current), draftRef.current, current.hair)
     const png = new Uint8Array(await encodeInBrowser(out, "image/png"))
     const jpeg = new Uint8Array(await encodeInBrowser(out, "image/jpeg"))
     const zipped = zipFiles([
@@ -429,16 +485,83 @@ export function Shell() {
     if (!photo) return
     const nx = x / photo.framed.width
     const ny = y / photo.framed.height
+    const radius = brushSize / 100
+    const power = brushStrength / 100
     if (tool === "heal") {
-      push({ ...draftRef.current, spots: [...(draftRef.current.spots ?? []), { x: nx, y: ny, radius: 0.03 }] })
+      push({ ...draftRef.current, spots: [...(draftRef.current.spots ?? []), { x: nx, y: ny, radius, strength: power }] })
       return
     }
     if (tool === "push" || tool === "shrink" || tool === "expand") {
       push({
         ...draftRef.current,
-        liquify: [...(draftRef.current.liquify ?? []), { mode: tool, x: nx, y: ny, radius: 0.16, dx: tool === "push" ? 0.08 : 0, dy: 0 }],
+        liquify: [...(draftRef.current.liquify ?? []), { mode: tool, x: nx, y: ny, radius, dx: tool === "push" ? 0.14 : 0, dy: 0, power }],
       })
     }
+  }
+
+  function onLayerDown(x: number, y: number) {
+    const photo = loadedRef.current
+    if (!photo || tool !== "pick") return false
+    const hit = pickLayer(photo.framed.width, photo.framed.height, photo.faces, draftRef.current.stickers, draftRef.current.texts, x, y, selectedRef.current)
+    if (!hit) {
+      setSelected(null)
+      return false
+    }
+    startDrag(photo, hit.kind, hit.id, hit.mode, x, y)
+    return true
+  }
+
+  function onLayerMove(x: number, y: number) {
+    const photo = loadedRef.current
+    const drag = dragRef.current
+    if (!photo || !drag) return
+    dragRef.current = movedDrag(photo, draftRef.current, drag, x, y)
+    setGhost(ghostFor(photo, draftRef.current, dragRef.current))
+  }
+
+  function onLayerUp() {
+    const drag = dragRef.current
+    dragRef.current = null
+    setLifted(null)
+    setGhost(null)
+    if (!drag) return
+    if (drag.kind === "sticker") {
+      push({
+        ...draftRef.current,
+        stickers: draftRef.current.stickers.map((sticker) =>
+          sticker.id === drag.id ? { ...sticker, dx: drag.dx, dy: drag.dy, scale: clampMilli(drag.scale, "unit"), turn: drag.turn } : sticker,
+        ),
+      })
+      return
+    }
+    push({
+      ...draftRef.current,
+      texts: draftRef.current.texts.map((text) =>
+        text.id === drag.id ? { ...text, x: clampMilli(drag.textX, "bipolar"), y: clampMilli(drag.textY, "bipolar") } : text,
+      ),
+    })
+  }
+
+  function startDrag(photo: Loaded, kind: "sticker" | "text", id: string, mode: LayerDrag["mode"], x: number, y: number) {
+    const sticker = draftRef.current.stickers.find((item) => item.id === id)
+    const text = draftRef.current.texts.find((item) => item.id === id)
+    const drag: LayerDrag = {
+      kind,
+      id,
+      mode,
+      x,
+      y,
+      dx: sticker?.dx ?? 0,
+      dy: sticker?.dy ?? 0,
+      scale: sticker?.scale ?? 100,
+      turn: sticker?.turn ?? 0,
+      textX: text?.x ?? 0,
+      textY: text?.y ?? 0,
+    }
+    dragRef.current = drag
+    setSelected({ kind, id })
+    setLifted(id)
+    setGhost(ghostFor(photo, draftRef.current, drag))
   }
 
   function editFace(edit: (face: FaceAdjust) => FaceAdjust, phase: SliderPhase) {
@@ -545,23 +668,35 @@ export function Shell() {
                   glRef={glRef}
                   onHoldStart={() => setComparing(true)}
                   onHoldEnd={() => setComparing(false)}
+                  brushRadius={tool === "pick" ? 0 : brushSize / 100}
                   onPick={() => undefined}
                   onBrush={tool === "pick" ? undefined : onBrush}
                 />
               ) : null}
             </div>
           ) : showPhoto && loaded ? (
-            <div className="relative">
+            <div ref={stageBox} className="relative" style={{ containerType: "size" }}>
               <Stage
                 width={loaded.framed.width}
                 height={loaded.framed.height}
                 canvasRef={canvasRef}
                 glRef={glRef}
+                brushRadius={tool === "pick" ? 0 : brushSize / 100}
                 onHoldStart={() => setComparing(true)}
                 onHoldEnd={() => setComparing(false)}
-                onPick={(x, y) => setTarget(pickedFace(loaded.faces, x, y))}
+                onPick={(x, y) => {
+                  setSelected(null)
+                  setTarget(pickedFace(loaded.faces, x, y))
+                }}
                 onBrush={tool === "pick" ? undefined : onBrush}
+                onLayerDown={onLayerDown}
+                onLayerMove={onLayerMove}
+                onLayerUp={onLayerUp}
               />
+              {ghost ? <LayerGhost ghost={ghost} height={loaded.framed.height} /> : null}
+              {selected?.kind === "sticker" ? (
+                <StickerHandles photo={loaded} recipe={draft} id={selected.id} ghost={ghost} onDown={startDrag} onMove={onLayerMove} onUp={onLayerUp} />
+              ) : null}
               <button
                 type="button"
                 className="absolute bottom-3 left-3 z-20 rounded-full border border-[#c5d0da] bg-white px-3 py-2 text-sm text-[#1c2430] shadow"
@@ -654,6 +789,11 @@ export function Shell() {
             onRemoveSticker={(id) => push({ ...draftRef.current, stickers: draftRef.current.stickers.filter((sticker) => sticker.id !== id) })}
             tool={tool}
             onTool={setTool}
+            brushSize={brushSize}
+            brushStrength={brushStrength}
+            onBrushSize={setBrushSize}
+            onBrushStrength={setBrushStrength}
+            onHair={(hex, amount, phase) => slide({ ...draftRef.current, hair: { hex, amount } }, phase)}
             onBorder={(id) => push({ ...draftRef.current, border: id })}
             onLut={(id) => push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: id, cube: null } })}
             onCube={(text) => {
@@ -722,7 +862,7 @@ export function Shell() {
     const framed = frameImage(current.original, recipe)
     const detected = await readFaces(framed)
     if (token !== generation.current) return
-    const photo = { ...current, framed, faces: detected.faces, person: detected.person }
+    const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
     loadedRef.current = photo
     setLoaded(photo)
   }
@@ -731,6 +871,7 @@ export function Shell() {
 type LiveTrack = {
   points: Point[][]
   person: Uint8Array | null
+  hair: Uint8Array | null
   maskWidth: number
   maskHeight: number
   missingMs: number
@@ -739,7 +880,7 @@ type LiveTrack = {
 }
 
 function emptyTrack(): LiveTrack {
-  return { points: [], person: null, maskWidth: 0, maskHeight: 0, missingMs: 0, lastTick: 0, euro: null }
+  return { points: [], person: null, hair: null, maskWidth: 0, maskHeight: 0, missingMs: 0, lastTick: 0, euro: null }
 }
 
 function stepLive(
@@ -747,6 +888,15 @@ function stepLive(
   canvas: HTMLCanvasElement,
   detector: { detectForVideo: (source: HTMLVideoElement, timestamp: number) => { faceLandmarks: { x?: number; y?: number }[][] } },
   segmenter: { segmentForVideo: (source: HTMLVideoElement, timestamp: number) => { categoryMask?: { getAsUint8Array: () => Uint8Array; close: () => void } | null } } | null,
+  hairSegmenter: {
+    segmentForVideo: (
+      source: HTMLVideoElement,
+      timestamp: number,
+    ) => {
+      confidenceMasks?: { getAsFloat32Array: () => Float32Array; close: () => void }[] | null
+      categoryMask?: { getAsUint8Array: () => Uint8Array; close: () => void } | null
+    }
+  } | null,
   recipe: Recipe,
   comparing: boolean,
   track: LiveTrack,
@@ -787,6 +937,11 @@ function stepLive(
         mask.close()
       }
     }
+    if (hairSegmenter && nose && raw.length > 0 && (recipe.hair?.amount ?? 0) > 0) {
+      const segmented = hairSegmenter.segmentForVideo(video, now)
+      const mask = hairMaskFromResult(video.videoWidth, video.videoHeight, segmented)
+      if (mask) track.hair = mask
+    }
   }
   const fit = livePreviewSize(video.videoWidth, video.videoHeight)
   const visible = track.points.flatMap((points) => {
@@ -802,6 +957,7 @@ function stepLive(
   const sx = fit.width / video.videoWidth
   const sy = fit.height / video.videoHeight
   const person = track.person && track.maskWidth > 0 ? scaleMask(track.person, track.maskWidth, track.maskHeight, fit.width, fit.height) : null
+  const hair = track.hair && track.maskWidth > 0 ? scaleMask(track.hair, track.maskWidth, track.maskHeight, fit.width, fit.height) : null
   const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null }, faces: visible.map(() => shared) }
   const out = renderCpu(
     image,
@@ -812,6 +968,7 @@ function stepLive(
       adjust: shared,
     })),
     baked,
+    hair,
   )
   paintImage(canvas, out)
 }
@@ -878,6 +1035,7 @@ function paint(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, ph
   const sx = fit.width / photo.framed.width
   const sy = fit.height / photo.framed.height
   const person = photo.person ? scaleMask(photo.person, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
+  const hair = photo.hair ? scaleMask(photo.hair, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
   const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
   const faces = photo.faces.map((face, index) => ({
     points: face.points.map((point) => ({ x: point.x * sx, y: point.y * sy })),
@@ -911,7 +1069,7 @@ function paint(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, ph
     }
   }
   if (glCanvas) glCanvas.classList.add("invisible")
-  const out = renderCpu(preview, faces, baked)
+  const out = renderCpu(preview, faces, baked, hair)
   canvas.width = out.width
   canvas.height = out.height
   canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(out.rgba), out.width, out.height), 0, 0)
@@ -964,6 +1122,190 @@ function savePresets(next: Preset[]) {
   localStorage.setItem(PRESET_KEY, JSON.stringify(next))
   presetCache = next
   presetListeners.forEach((listener) => listener())
+}
+
+function movedDrag(photo: Loaded, recipe: Recipe, drag: LayerDrag, x: number, y: number): LayerDrag {
+  if (drag.kind === "text") {
+    return {
+      ...drag,
+      textX: drag.textX + ((x - drag.x) / photo.framed.width) * 100,
+      textY: drag.textY + ((y - drag.y) / photo.framed.height) * 100,
+      x,
+      y,
+    }
+  }
+  const sticker = recipe.stickers.find((item) => item.id === drag.id)
+  const faceIndex = sticker?.face === "all" ? 0 : (sticker?.face ?? 0)
+  const points = photo.faces[faceIndex]?.points
+  if (!sticker || !points) return drag
+  const span = Math.max(interocular(points), 1)
+  if (drag.mode === "scale") {
+    const pose = stickerPose(points, { ...sticker, dx: drag.dx, dy: drag.dy, scale: drag.scale, turn: drag.turn })
+    const dist = Math.hypot(x - pose.x, y - pose.y)
+    return { ...drag, scale: ((dist / span) - 0.12) / 0.28 * 100 }
+  }
+  if (drag.mode === "rotate") {
+    const pose = stickerPose(points, { ...sticker, dx: drag.dx, dy: drag.dy, scale: drag.scale, turn: drag.turn })
+    const faceAngle = Math.atan2(points[263].y - points[33].y, points[263].x - points[33].x)
+    const pointer = Math.atan2(y - pose.y, x - pose.x)
+    return { ...drag, turn: pointer - faceAngle + Math.PI / 2 }
+  }
+  return { ...drag, dx: drag.dx + (x - drag.x) / span, dy: drag.dy + (y - drag.y) / span, x, y }
+}
+
+function ghostFor(photo: Loaded, recipe: Recipe, drag: LayerDrag): Ghost | null {
+  if (drag.kind === "text") {
+    const text = recipe.texts.find((item) => item.id === drag.id)
+    if (!text) return null
+    const box = textBox(photo.framed.width, photo.framed.height, { ...text, x: clampMilli(drag.textX, "bipolar"), y: clampMilli(drag.textY, "bipolar") })
+    return {
+      kind: "text",
+      body: text.body,
+      x: (box.cx / photo.framed.width) * 100,
+      y: (box.cy / photo.framed.height) * 100,
+      size: box.fontPx,
+      hex: text.hex,
+      outline: text.outline,
+      shadow: text.shadow,
+    }
+  }
+  const sticker = recipe.stickers.find((item) => item.id === drag.id)
+  const faceIndex = sticker?.face === "all" ? 0 : (sticker?.face ?? 0)
+  const points = photo.faces[faceIndex]?.points
+  if (!sticker || !points) return null
+  const pose = stickerPose(points, { ...sticker, dx: drag.dx, dy: drag.dy, scale: clampMilli(drag.scale, "unit"), turn: drag.turn })
+  return {
+    kind: "sticker",
+    stickerKind: sticker.kind,
+    x: (pose.x / photo.framed.width) * 100,
+    y: (pose.y / photo.framed.height) * 100,
+    size: ((pose.size * 2) / photo.framed.width) * 100,
+    rotation: pose.rotation,
+  }
+}
+
+function LayerGhost({ ghost, height }: { ghost: Ghost; height: number }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (ghost.kind !== "sticker") return
+    const canvas = ref.current
+    if (!canvas) return
+    const size = 96
+    canvas.width = size
+    canvas.height = size
+    const context = canvas.getContext("2d")
+    if (!context) return
+    const pixels = context.createImageData(size, size)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const localX = (x + 0.5 - size / 2) / (size * 0.46)
+        const localY = (y + 0.5 - size / 2) / (size * 0.46)
+        if (!stickerContains(ghost.stickerKind, localX, localY)) continue
+        const ink = stickerShade(ghost.stickerKind, localX, localY)
+        const at = (y * size + x) * 4
+        pixels.data[at] = ink.r
+        pixels.data[at + 1] = ink.g
+        pixels.data[at + 2] = ink.b
+        pixels.data[at + 3] = 255
+      }
+    }
+    context.putImageData(pixels, 0, 0)
+  }, [ghost])
+  if (ghost.kind === "text") {
+    return (
+      <p
+        className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap"
+        style={{
+          left: `${ghost.x}%`,
+          top: `${ghost.y}%`,
+          color: ghost.hex,
+          fontSize: `${(ghost.size / height) * 100}cqh`,
+          WebkitTextStroke: ghost.outline ? "1px #1c2430" : undefined,
+          textShadow: ghost.shadow ? "0 2px 4px rgba(28,36,48,0.65)" : undefined,
+        }}
+      >
+        {ghost.body}
+      </p>
+    )
+  }
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden="true"
+      className="pointer-events-none absolute z-20"
+      style={{ left: `${ghost.x}%`, top: `${ghost.y}%`, width: `${ghost.size}%`, transform: `translate(-50%, -50%) rotate(${ghost.rotation}rad)` }}
+    />
+  )
+}
+
+function StickerHandles({
+  photo,
+  recipe,
+  id,
+  ghost,
+  onDown,
+  onMove,
+  onUp,
+}: {
+  photo: Loaded
+  recipe: Recipe
+  id: string
+  ghost: Ghost | null
+  onDown: (photo: Loaded, kind: "sticker" | "text", id: string, mode: LayerDrag["mode"], x: number, y: number) => void
+  onMove: (x: number, y: number) => void
+  onUp: () => void
+}) {
+  const sticker = recipe.stickers.find((item) => item.id === id)
+  const faceIndex = sticker?.face === "all" ? 0 : (sticker?.face ?? 0)
+  const points = photo.faces[faceIndex]?.points
+  if (!sticker || !points) return null
+  const pose =
+    ghost?.kind === "sticker"
+      ? {
+          x: (ghost.x / 100) * photo.framed.width,
+          y: (ghost.y / 100) * photo.framed.height,
+          size: ((ghost.size / 100) * photo.framed.width) / 2,
+          rotation: ghost.rotation,
+        }
+      : stickerPose(points, sticker)
+  const up = pose.rotation - Math.PI / 2
+  const corner = pose.rotation + Math.PI / 4
+  const handles = [
+    { mode: "rotate" as const, label: "หมุน", x: pose.x + Math.cos(up) * pose.size * 1.35, y: pose.y + Math.sin(up) * pose.size * 1.35 },
+    { mode: "scale" as const, label: "ย่อขยาย", x: pose.x + Math.cos(corner) * pose.size, y: pose.y + Math.sin(corner) * pose.size },
+  ]
+  return (
+    <>
+      {handles.map((handle) => (
+        <button
+          key={handle.mode}
+          type="button"
+          aria-label={handle.label}
+          className="absolute z-30 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#9c3d55] bg-white"
+          style={{ left: `${(handle.x / photo.framed.width) * 100}%`, top: `${(handle.y / photo.framed.height) * 100}%` }}
+          onPointerDown={(event) => {
+            event.stopPropagation()
+            const at = layerPoint(event, photo.framed.width, photo.framed.height)
+            if (!at) return
+            event.currentTarget.setPointerCapture(event.pointerId)
+            onDown(photo, "sticker", id, handle.mode, at.x, at.y)
+          }}
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+            const at = layerPoint(event, photo.framed.width, photo.framed.height)
+            if (at) onMove(at.x, at.y)
+          }}
+          onPointerUp={onUp}
+        />
+      ))}
+    </>
+  )
+}
+
+function layerPoint(event: { clientX: number; clientY: number; currentTarget: EventTarget & { parentElement: HTMLElement | null } }, width: number, height: number) {
+  const box = event.currentTarget.parentElement?.getBoundingClientRect()
+  if (!box || box.width === 0 || box.height === 0) return null
+  return { x: ((event.clientX - box.left) / box.width) * width, y: ((event.clientY - box.top) / box.height) * height }
 }
 
 function bitmapToImage(bitmap: ImageBitmap): { image: Image; notice: string | null } {

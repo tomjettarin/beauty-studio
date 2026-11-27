@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { CHIN } from "./topology"
 import { identityFaceAdjust } from "./types"
 import { displacementAt, liquifyAt, warpField } from "./warp"
 
@@ -55,4 +56,28 @@ test("a liquify push moves the center and leaves a far pixel alone", () => {
   assert.equal(center.dx, 4)
   assert.equal(far.dx, 0)
   assert.ok(shrink.dx < 0)
+})
+
+test("a max face shape leaves a hand two interocular lengths below the chin unmoved", () => {
+  const points = Array.from({ length: 478 }, () => ({ x: 40, y: 40 }))
+  points[33] = { x: 20, y: 40 }
+  points[263] = { x: 60, y: 40 }
+  points[CHIN] = { x: 40, y: 70 }
+  const shape = identityFaceAdjust().shape
+  shape.jaw = 50
+  shape.cheek = 50
+  shape.chin = 50
+  shape.forehead = 50
+  shape.nose = 50
+  shape.eye = 50
+  shape.lip = 50
+  const hand = displacementAt(40, 70 + 80, points, shape)
+  assert.equal(hand.dx, 0)
+  assert.equal(hand.dy, 0)
+  const person = new Uint8Array(200 * 40)
+  person.fill(255)
+  const field = warpField(40, 200, [{ points, shape, person }], 1)
+  const index = (150 * 40 + 20) * 2
+  assert.equal(field.data[index], 0)
+  assert.equal(field.data[index + 1], 0)
 })

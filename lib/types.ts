@@ -58,10 +58,21 @@ export type Sticker = {
   dx: number
   dy: number
   scale: Milli
+  turn?: number
   face: number | "all"
 }
 
-export type TextLayer = { id: string; body: string; x: Milli; y: Milli; size: Milli; hex: string; font?: string }
+export type TextLayer = {
+  id: string
+  body: string
+  x: Milli
+  y: Milli
+  size: Milli
+  hex: string
+  font?: string
+  outline?: boolean
+  shadow?: boolean
+}
 
 export type Curve = [number, number, number, number, number]
 
@@ -89,7 +100,7 @@ export type Finish = {
   cube?: string | null
 }
 
-export type Spot = { x: number; y: number; radius: number }
+export type Spot = { x: number; y: number; radius: number; strength?: number }
 
 export type LiquifyStroke = {
   mode: "push" | "shrink" | "expand"
@@ -98,7 +109,10 @@ export type LiquifyStroke = {
   radius: number
   dx: number
   dy: number
+  power?: number
 }
+
+export type HairTint = { hex: string; amount: Milli }
 
 export type Recipe = {
   faces: FaceAdjust[]
@@ -111,6 +125,7 @@ export type Recipe = {
   border?: string | null
   spots?: Spot[]
   liquify?: LiquifyStroke[]
+  hair?: HairTint | null
   stickers: Sticker[]
   texts: TextLayer[]
   frame: { turns: 0 | 1 | 2 | 3; flipX: boolean; crop: Crop | null }
@@ -168,6 +183,12 @@ export function emptyRecipe(): Recipe {
     finish: { hue: 0, clarity: 0, sharpen: 0, vignette: 0, grain: 0, mono: 0 },
     backgroundBlur: 0,
     backgroundHex: null,
+    backgroundClear: false,
+    backgroundPhoto: false,
+    border: null,
+    spots: [],
+    liquify: [],
+    hair: null,
     stickers: [],
     texts: [],
     frame: { turns: 0, flipX: false, crop: null },

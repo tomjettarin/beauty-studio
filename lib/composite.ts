@@ -18,6 +18,7 @@ import {
   type Point,
 } from "./topology"
 import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
+import { recolorHair } from "./hair"
 import { coverageWeight, displacementAt, liquifyAt, scaleLiquify } from "./warp"
 
 export type Image = { width: number; height: number; rgba: Uint8ClampedArray }
@@ -40,9 +41,9 @@ type MaskSet = {
   liner: Uint8Array
 }
 
-export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): Image {
+export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null): Image {
   const size = framedSize(source.width, source.height, recipe.frame)
-  const framed = frameImage(source, recipe)
+  const framed = recolorHair(frameImage(source, recipe), hair, recipe.hair?.hex ?? "#000000", recipe.hair?.amount ?? 0)
   const coverage = faces.map((face) => coverageWeight(size.width, size.height, face.points, face.person))
   const brushes = scaleLiquify(recipe.liquify ?? [], size.width, size.height)
   const warped = new Float32Array(size.width * size.height * 3)
