@@ -4,6 +4,8 @@
 
 ตอนนี้หน้าแรกบอกแค่ว่าไฟล์อยู่บนเครื่อง การแต่งรูปตามแผนอยู่ใน `docs/superpowers/plans/2026-11-27-beauty-studio.md`
 
+ตัวจับหน้าและไฟล์ WASM อยู่ใน `public/models` กับ `public/mediapipe` ที่มาและสัญญาอนุญาตอยู่ใน `THIRD_PARTY_NOTICES.md`
+
 ## รันบนเครื่อง
 
 ต้องมี Node.js 22
@@ -30,6 +32,8 @@ npm run verify
 A personal photo studio. Pictures and video stay on the machine that opens the page. There is no account, and the app does not upload those files.
 
 The first screen only says that files stay on this machine. The retouch work is specified in `docs/superpowers/plans/2026-11-27-beauty-studio.md`.
+
+The face models and WASM runtime live in `public/models` and `public/mediapipe`. Their sources and licenses are in `THIRD_PARTY_NOTICES.md`.
 
 ## Run locally
 

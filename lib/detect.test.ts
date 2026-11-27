@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
-import { adjustableFaces, listedFaces } from "./detect"
-import { FACE_LANDMARKER_BYTES, SELFIE_SEGMENTER_BYTES } from "./models"
+import { adjustableFaces, listedFaces, loadCheckedAsset } from "./detect"
+import { FACE_LANDMARKER_BYTES, FACE_LANDMARKER_URL, SELFIE_SEGMENTER_BYTES, SELFIE_SEGMENTER_URL } from "./models"
 
 test("a low score face is listed but not adjustable", () => {
   const raw = [
@@ -13,9 +14,34 @@ test("a low score face is listed but not adjustable", () => {
   assert.equal(adjustableFaces(raw)[0].score, 0.9)
 })
 
-test("recorded model sizes are positive integers", () => {
-  assert.equal(Number.isInteger(FACE_LANDMARKER_BYTES), true)
-  assert.equal(Number.isInteger(SELFIE_SEGMENTER_BYTES), true)
-  assert.ok(FACE_LANDMARKER_BYTES > 0)
-  assert.ok(SELFIE_SEGMENTER_BYTES > 0)
+test("vendored models and wasm match the recorded sizes and stay on this origin", () => {
+  assert.equal(FACE_LANDMARKER_URL, "/models/face_landmarker.task")
+  assert.equal(SELFIE_SEGMENTER_URL, "/models/selfie_segmenter.tflite")
+  assert.equal(readFileSync(new URL("../public/models/face_landmarker.task", import.meta.url)).length, FACE_LANDMARKER_BYTES)
+  assert.equal(readFileSync(new URL("../public/models/selfie_segmenter.tflite", import.meta.url)).length, SELFIE_SEGMENTER_BYTES)
+  assert.ok(readFileSync(new URL("../public/mediapipe/vision_wasm_internal.wasm", import.meta.url)).length > 0)
+  const source = readFileSync(new URL("./detect.ts", import.meta.url), "utf8")
+  assert.match(source, /loadCheckedAsset/)
+  assert.equal(source.includes("storage.googleapis.com"), false)
+  assert.equal(source.includes("cdn.jsdelivr.net"), false)
+})
+
+test("a model with the wrong size is fetched once more and then rejected", async () => {
+  let calls = 0
+  await assert.rejects(
+    () =>
+      loadCheckedAsset(FACE_LANDMARKER_BYTES, async () => {
+        calls += 1
+        return new Uint8Array(4)
+      }),
+    /โหลดตัวจับหน้าไม่สำเร็จ/,
+  )
+  assert.equal(calls, 2)
+  calls = 0
+  const bytes = await loadCheckedAsset(3, async () => {
+    calls += 1
+    return new Uint8Array(calls === 1 ? 1 : 3)
+  })
+  assert.equal(bytes.length, 3)
+  assert.equal(calls, 2)
 })

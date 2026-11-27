@@ -20,4 +20,4 @@ Dependencies below are the ones this app installs directly. Each one is MIT or A
 
 Noto Sans Thai and Noto Serif Thai are loaded through `next/font` and are under the SIL Open Font License.
 
-`@mediapipe/tasks-vision` is Apache-2.0, copyright Google LLC. The Face Landmarker and Selfie Segmenter files are fetched in the browser from storage.googleapis.com and checked against the byte sizes in `lib/models.ts`. They are not stored in this repository.
+`@mediapipe/tasks-vision` is Apache-2.0, copyright Google LLC. Its WASM runtime is copied from that package into `public/mediapipe/` so the page can load it without a network. The Face Landmarker (`public/models/face_landmarker.task`, 3,758,596 bytes) and Selfie Segmenter (`public/models/selfie_segmenter.tflite`, 249,537 bytes) are Google's float16 revision 1 models, Apache-2.0, originally published at the URLs in `FACE_LANDMARKER_SOURCE` and `SELFIE_SEGMENTER_SOURCE` in `lib/models.ts`. `loadCheckedAsset` accepts a file only when its byte length matches those constants, and retries a mismatch once before failing. `lib/detect.test.ts` reads the vendored files and asserts those exact lengths.
