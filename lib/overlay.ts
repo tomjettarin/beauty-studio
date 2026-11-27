@@ -10,7 +10,9 @@ import {
   interocular,
   type Point,
 } from "./topology"
-import { STUDIO_LIMITS, type Recipe, type Sticker, type TextLayer } from "./types"
+import { STUDIO_LIMITS, type Recipe, type Sticker, type StickerKind, type TextLayer } from "./types"
+
+type Bitmap = { width: number; height: number; rgba: Uint8ClampedArray }
 
 const ANCHOR: Record<Sticker["anchor"], number> = {
   forehead: FOREHEAD,
@@ -62,4 +64,189 @@ export function clipStickers(stickers: Recipe["stickers"]): Recipe["stickers"] {
 
 export function clipTexts(texts: Recipe["texts"]): Recipe["texts"] {
   return texts.slice(0, STUDIO_LIMITS.maxTexts)
+}
+
+export function paintScene(
+  image: Bitmap,
+  faces: { points: Point[]; person: Uint8Array | null }[],
+  recipe: Recipe,
+): Bitmap {
+  const blurred = applyPersonBlur(image, faces, recipe.backgroundBlur)
+  paintStickers(blurred, faces, recipe.stickers)
+  paintTexts(blurred, recipe.texts)
+  return blurred
+}
+
+function applyPersonBlur(image: Bitmap, faces: { person: Uint8Array | null }[], amount: number): Bitmap {
+  if (amount <= 0) return image
+  const person = new Uint8Array(image.width * image.height)
+  let found = false
+  for (const face of faces) {
+    if (!face.person || face.person.length !== person.length) continue
+    found = true
+    for (let i = 0; i < person.length; i++) if (face.person[i] > person[i]) person[i] = face.person[i]
+  }
+  if (!found) return image
+  const soft = gaussian(image, blurSigma(image.width, image.height, amount))
+  const rgba = image.rgba.slice()
+  for (let i = 0; i < person.length; i++) {
+    const sharp = rgbOf(image.rgba, i)
+    const blurred = rgbOf(soft, i)
+    const mixed = compositeBackground(sharp, blurred, person[i], amount)
+    rgba[i * 4] = Math.round(mixed.r * 255)
+    rgba[i * 4 + 1] = Math.round(mixed.g * 255)
+    rgba[i * 4 + 2] = Math.round(mixed.b * 255)
+  }
+  return { width: image.width, height: image.height, rgba }
+}
+
+function paintStickers(image: Bitmap, faces: { points: Point[] }[], stickers: Sticker[]) {
+  for (const sticker of clipStickers(stickers)) {
+    const index = sticker.face === "all" ? 0 : sticker.face
+    const points = faces[index]?.points
+    if (!points) continue
+    const pose = stickerPose(points, sticker)
+    const ink = { r: 156, g: 61, b: 85 }
+    for (let y = Math.floor(pose.y - pose.size); y <= pose.y + pose.size; y++) {
+      for (let x = Math.floor(pose.x - pose.size); x <= pose.x + pose.size; x++) {
+        if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue
+        const dx = x + 0.5 - pose.x
+        const dy = y + 0.5 - pose.y
+        const localX = (dx * Math.cos(-pose.rotation) - dy * Math.sin(-pose.rotation)) / (pose.size / 2)
+        const localY = (dx * Math.sin(-pose.rotation) + dy * Math.cos(-pose.rotation)) / (pose.size / 2)
+        if (!insideSticker(sticker.kind, localX, localY)) continue
+        const at = (y * image.width + x) * 4
+        image.rgba[at] = ink.r
+        image.rgba[at + 1] = ink.g
+        image.rgba[at + 2] = ink.b
+      }
+    }
+  }
+}
+
+function paintTexts(image: Bitmap, texts: TextLayer[]) {
+  for (const text of clipTexts(texts)) {
+    if (text.body.length === 0) continue
+    const box = textBox(image.width, image.height, text)
+    const ink = hexBytes(text.hex)
+    const scale = box.fontPx / 7
+    for (let i = 0; i < text.body.length; i++) {
+      const glyph = GLYPHS[text.body[i]] ?? BLOCK
+      const originX = box.cx + (i - (text.body.length - 1) / 2) * 6 * scale
+      glyph.forEach((row, gy) => {
+        for (let gx = 0; gx < row.length; gx++) {
+          if (row[gx] !== "1") continue
+          const x = Math.round(originX + (gx - 2) * scale)
+          const y = Math.round(box.cy + (gy - 3) * scale)
+          if (x < 0 || y < 0 || x >= image.width || y >= image.height) continue
+          const at = (y * image.width + x) * 4
+          image.rgba[at] = ink.r
+          image.rgba[at + 1] = ink.g
+          image.rgba[at + 2] = ink.b
+        }
+      })
+    }
+  }
+}
+
+const BLOCK = ["11111", "10001", "10001", "10001", "10001", "10001", "11111"]
+
+const GLYPHS: Record<string, string[]> = {
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+}
+
+function insideSticker(kind: StickerKind, x: number, y: number): boolean {
+  if (kind === "heart") {
+    const yy = -y * 0.9 + 0.15
+    const a = x * x + yy * yy - 1
+    return a * a * a - x * x * yy * yy * yy <= 0
+  }
+  if (kind === "star") return pointInPolygon(x, y, starPoints())
+  const lens = Math.hypot(Math.abs(x) - 0.45, y)
+  const bridge = Math.abs(y) < 0.08 && Math.abs(x) < 0.45
+  return (lens > 0.28 && lens < 0.48) || bridge
+}
+
+function starPoints(): Point[] {
+  const points: Point[] = []
+  for (let i = 0; i < 10; i++) {
+    const radius = i % 2 === 0 ? 1 : 0.4
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5
+    points.push({ x: Math.cos(angle) * radius, y: Math.sin(angle) * radius })
+  }
+  return points
+}
+
+function pointInPolygon(x: number, y: number, polygon: Point[]): boolean {
+  let hit = false
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[j]
+    const b = polygon[i]
+    const crosses = a.y > y !== b.y > y
+    if (!crosses) continue
+    const xAt = ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x
+    if (x < xAt) hit = !hit
+  }
+  return hit
+}
+
+function gaussian(image: Bitmap, sigma: number): Uint8ClampedArray {
+  if (sigma < 0.5) return image.rgba.slice()
+  const radius = Math.max(1, Math.ceil(sigma * 3))
+  const kernel = new Float32Array(radius * 2 + 1)
+  for (let i = -radius; i <= radius; i++) kernel[i + radius] = Math.exp(-(i * i) / (2 * sigma * sigma))
+  const horizontal = new Float32Array(image.width * image.height * 3)
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      let weight = 0
+      const acc = [0, 0, 0]
+      for (let k = -radius; k <= radius; k++) {
+        const sx = Math.min(image.width - 1, Math.max(0, x + k))
+        const w = kernel[k + radius]
+        const at = (y * image.width + sx) * 4
+        acc[0] += image.rgba[at] * w
+        acc[1] += image.rgba[at + 1] * w
+        acc[2] += image.rgba[at + 2] * w
+        weight += w
+      }
+      const slot = (y * image.width + x) * 3
+      horizontal[slot] = acc[0] / weight
+      horizontal[slot + 1] = acc[1] / weight
+      horizontal[slot + 2] = acc[2] / weight
+    }
+  }
+  const out = image.rgba.slice()
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) {
+      let weight = 0
+      const acc = [0, 0, 0]
+      for (let k = -radius; k <= radius; k++) {
+        const sy = Math.min(image.height - 1, Math.max(0, y + k))
+        const w = kernel[k + radius]
+        const slot = (sy * image.width + x) * 3
+        acc[0] += horizontal[slot] * w
+        acc[1] += horizontal[slot + 1] * w
+        acc[2] += horizontal[slot + 2] * w
+        weight += w
+      }
+      const at = (y * image.width + x) * 4
+      out[at] = Math.round(acc[0] / weight)
+      out[at + 1] = Math.round(acc[1] / weight)
+      out[at + 2] = Math.round(acc[2] / weight)
+    }
+  }
+  return out
+}
+
+function rgbOf(rgba: Uint8ClampedArray, index: number): Rgb {
+  return { r: rgba[index * 4] / 255, g: rgba[index * 4 + 1] / 255, b: rgba[index * 4 + 2] / 255 }
+}
+
+function hexBytes(hex: string): { r: number; g: number; b: number } {
+  const value = hex.replace("#", "")
+  return {
+    r: parseInt(value.slice(0, 2), 16),
+    g: parseInt(value.slice(2, 4), 16),
+    b: parseInt(value.slice(4, 6), 16),
+  }
 }

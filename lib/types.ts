@@ -26,8 +26,11 @@ export type FaceAdjust = {
   }
 }
 
+export type StickerKind = "heart" | "star" | "glasses"
+
 export type Sticker = {
   id: string
+  kind: StickerKind
   anchor: AnchorName
   dx: number
   dy: number

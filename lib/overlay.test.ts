@@ -14,7 +14,7 @@ test("a nose sticker at scale 100 is 40 percent of the interocular distance", ()
   points[1] = { x: 10, y: 10 }
   points[33] = { x: 0, y: 0 }
   points[263] = { x: 40, y: 0 }
-  const pose = stickerPose(points, { id: "s", anchor: "nose", dx: 0, dy: 0, scale: 100, face: 0 })
+  const pose = stickerPose(points, { id: "s", kind: "heart", anchor: "nose", dx: 0, dy: 0, scale: 100, face: 0 })
   assert.equal(pose.size, 16)
   assert.equal(pose.x, 10)
   assert.equal(pose.y, 10)
@@ -23,6 +23,7 @@ test("a nose sticker at scale 100 is 40 percent of the interocular distance", ()
 test("stickers and texts stop at the studio limits", () => {
   const stickers = Array.from({ length: 20 }, (_, index) => ({
     id: String(index),
+    kind: "star" as const,
     anchor: "nose" as const,
     dx: 0,
     dy: 0,

@@ -6,7 +6,7 @@ import { emptyRecipe } from "./types"
 
 test("natural writes its fields and leaves jaw, stickers, and contrast alone", () => {
   const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
-  recipe.stickers = [{ id: "s", anchor: "nose", dx: 0, dy: 0, scale: 40, face: "all" }]
+  recipe.stickers = [{ id: "s", kind: "heart", anchor: "nose", dx: 0, dy: 0, scale: 40, face: "all" }]
   recipe.light.contrast = 12
   const next = applyLook(recipe, "natural", "all")
   assert.equal(next.faces[0].skin.smooth, 28)
