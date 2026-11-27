@@ -13,4 +13,5 @@ test("the camera does not offer per-face picking", () => {
   const view = studioView({ hasPhoto: true, faceCount: 2, camera: true, model: "ready", cameraError: false })
   assert.equal(view.facePick, false)
   assert.equal(view.cameraLine, "กล้องสดแต่งทุกหน้าที่เห็นพร้อมกัน")
+  assert.equal(view.panels.skin, true)
 })

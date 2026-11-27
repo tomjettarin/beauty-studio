@@ -6,10 +6,12 @@ import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/compo
 import { createDetector, createSegmenter, listedFaces } from "../lib/detect"
 import { drawPreview } from "../lib/gl"
 import { fitLongEdge } from "../lib/ingest"
+import { fadePoints, livePreviewSize, scaleAdjust, smoothPoints } from "../lib/live"
 import { applyLook, type LookId } from "../lib/looks"
 import { clipStickers, clipTexts } from "../lib/overlay"
 import { previewPixelSize } from "../lib/preview"
 import { applyStoredPreset, commit, redo, undo, upsertPreset, type History, type Preset } from "../lib/recipe"
+import { faceFade, nextDetectInterval, type Euro } from "../lib/runtime"
 import { idbStore } from "../lib/store"
 import {
   PRESET_KEY,
@@ -52,6 +54,12 @@ export function Shell() {
   const loadedRef = useRef<Loaded | null>(null)
   const draftRef = useRef<Recipe>(emptyRecipe())
   const generation = useRef(0)
+  const liveDetectorRef = useRef<Awaited<ReturnType<typeof createDetector>> | null>(null)
+  const liveSegmenterRef = useRef<Awaited<ReturnType<typeof createSegmenter>> | null>(null)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const trackRef = useRef<LiveTrack>(emptyTrack())
+  const fpsRef = useRef<{ t: number; fps: number }[]>([])
+  const frameRef = useRef(0)
   const [model, setModel] = useState<"idle" | "loading" | "ready" | "failed">("loading")
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [history, setHistory] = useState<History>({ past: [], present: emptyRecipe(), future: [] })
@@ -62,6 +70,9 @@ export function Shell() {
   const [notice, setNotice] = useState<string | null>(null)
   const [cameraError, setCameraError] = useState(false)
   const [stream, setStream] = useState<MediaStream | null>(null)
+  const [live, setLive] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [liveBox, setLiveBox] = useState<{ width: number; height: number }>({ width: STUDIO_LIMITS.liveWidth, height: STUDIO_LIMITS.liveHeight })
   const presets = useSyncExternalStore(subscribePresets, presetSnapshot, emptyPresets)
   loadedRef.current = loaded
   draftRef.current = draft
@@ -122,7 +133,7 @@ export function Shell() {
   useEffect(() => {
     const current = loaded
     const canvas = canvasRef.current
-    if (!current || !canvas) return
+    if (stream || !current || !canvas) return
     let cancel = false
     const handle = requestAnimationFrame(() => {
       if (cancel) return
@@ -132,12 +143,32 @@ export function Shell() {
       cancel = true
       cancelAnimationFrame(handle)
     }
-  }, [loaded, draft, dragging, comparing])
+  }, [loaded, draft, dragging, comparing, stream])
+
+  useEffect(() => {
+    if (!live || !stream) return
+    let stop = false
+    const tick = (now: number) => {
+      if (stop) return
+      const video = videoRef.current
+      const canvas = canvasRef.current
+      const detector = liveDetectorRef.current
+      if (video && canvas && detector && video.readyState >= 2 && video.videoWidth > 0) {
+        stepLive(video, canvas, detector, liveSegmenterRef.current, draftRef.current, comparing, trackRef.current, fpsRef, frameRef, now)
+      }
+      requestAnimationFrame(tick)
+    }
+    const handle = requestAnimationFrame(tick)
+    return () => {
+      stop = true
+      cancelAnimationFrame(handle)
+    }
+  }, [live, stream, comparing])
 
   const view = studioView({
-    hasPhoto: loaded !== null,
-    faceCount: loaded?.faces.length ?? 0,
-    camera: false,
+    hasPhoto: loaded !== null || live,
+    faceCount: live ? 0 : (loaded?.faces.length ?? 0),
+    camera: live,
     model,
     cameraError,
   })
@@ -228,6 +259,10 @@ export function Shell() {
   }
 
   function stopCamera() {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop()
+    setRecording(false)
+    setLive(false)
+    trackRef.current = emptyTrack()
     setStream((current) => {
       current?.getTracks().forEach((track) => track.stop())
       return null
@@ -246,9 +281,63 @@ export function Shell() {
       })
       setCameraError(false)
       setStream(next)
-    } catch {
-      setCameraError(true)
+      liveDetectorRef.current = await createDetector("VIDEO")
+      liveSegmenterRef.current = await createSegmenter("VIDEO")
+      if (draftRef.current.faces.length === 0) push({ ...draftRef.current, faces: [identityFaceAdjust()] })
+      setLive(true)
+    } catch (error) {
+      setLive(false)
+      setStream((current) => {
+        current?.getTracks().forEach((track) => track.stop())
+        return null
+      })
+      if (error instanceof DOMException) setCameraError(true)
+      else setModel("failed")
     }
+  }
+
+  async function captureStill() {
+    const video = videoRef.current
+    if (!video || video.videoWidth === 0) return
+    const image = videoFrame(video, video.videoWidth, video.videoHeight)
+    const detected = await readFaces(image)
+    const shared = scaleAdjust(draftRef.current.faces[0] ?? identityFaceAdjust(), 1)
+    const recipe = { ...draftRef.current, frame: { turns: 0 as const, flipX: false, crop: null }, faces: detected.faces.map(() => shared) }
+    const out = renderCpu(
+      image,
+      detected.faces.map((face) => ({ points: face.points, score: face.score, person: detected.person, adjust: shared })),
+      recipe,
+    )
+    const bytes = await encodeInBrowser(out, "image/png")
+    downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "studio.png")
+  }
+
+  function toggleRecord() {
+    if (recorderRef.current && recorderRef.current.state === "recording") {
+      recorderRef.current.stop()
+      return
+    }
+    const canvas = canvasRef.current
+    if (!canvas || typeof MediaRecorder === "undefined") return
+    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm"
+    if (!MediaRecorder.isTypeSupported(mime)) {
+      setNotice("บันทึกวิดีโอไม่ได้")
+      return
+    }
+    const recorded = canvas.captureStream(30)
+    const recorder = new MediaRecorder(recorded, { mimeType: mime })
+    const chunks: Blob[] = []
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data)
+    }
+    recorder.onstop = () => {
+      downloadBlob(new Blob(chunks, { type: "video/webm" }), "studio.webm")
+      setRecording(false)
+      recorderRef.current = null
+    }
+    recorder.start()
+    recorderRef.current = recorder
+    setRecording(true)
   }
 
   async function onExport(mime: "image/png" | "image/jpeg") {
@@ -283,8 +372,18 @@ export function Shell() {
             เปิดรูป
           </button>
           <button type="button" className={action} onClick={() => void onCamera()}>
-            เปิดกล้อง
+            {stream ? "ปิดกล้อง" : "เปิดกล้อง"}
           </button>
+          {live ? (
+            <>
+              <button type="button" className={action} onClick={() => void captureStill()}>
+                ถ่ายภาพ
+              </button>
+              <button type="button" className={action} onClick={toggleRecord}>
+                {recording ? "หยุดบันทึก" : "บันทึกวิดีโอ"}
+              </button>
+            </>
+          ) : null}
           {showPhoto ? (
             <>
               <button type="button" className={quiet} disabled={history.past.length === 0} onClick={() => restore(undo(history))}>
@@ -325,7 +424,27 @@ export function Shell() {
       <div className="grid flex-1 items-start md:grid-cols-[minmax(0,1fr)_320px]">
         <main id="studio-stage" className="px-4 pb-4">
           {stream ? (
-            <video ref={videoRef} className="w-full rounded-3xl bg-black" playsInline muted autoPlay />
+            <div>
+              <video
+                ref={videoRef}
+                className={live ? "sr-only" : "w-full rounded-3xl bg-black"}
+                playsInline
+                muted
+                autoPlay
+                onLoadedMetadata={(event) => setLiveBox({ width: event.currentTarget.videoWidth || STUDIO_LIMITS.liveWidth, height: event.currentTarget.videoHeight || STUDIO_LIMITS.liveHeight })}
+              />
+              {live ? (
+                <Stage
+                  width={liveBox.width}
+                  height={liveBox.height}
+                  canvasRef={canvasRef}
+                  glRef={glRef}
+                  onHoldStart={() => setComparing(true)}
+                  onHoldEnd={() => setComparing(false)}
+                  onPick={() => undefined}
+                />
+              ) : null}
+            </div>
           ) : showPhoto && loaded ? (
             <Stage
               width={loaded.framed.width}
@@ -359,13 +478,13 @@ export function Shell() {
             </div>
           )}
         </main>
-        {showPhoto ? (
+        {showPhoto || live ? (
           <Panels
-            recipe={draft}
-            target={target}
-            faceCount={loaded?.faces.length ?? 0}
+            recipe={draft.faces.length > 0 ? draft : { ...draft, faces: [identityFaceAdjust()] }}
+            target={live ? 0 : target}
+            faceCount={live ? 0 : (loaded?.faces.length ?? 0)}
             faceTools={view.panels.skin}
-            headline={view.headline}
+            headline={live ? view.cameraLine : view.headline}
             notice={notice}
             blurBlocked={draft.backgroundBlur > 0 && loaded?.person === null}
             presets={presets}
@@ -430,6 +549,126 @@ export function Shell() {
     loadedRef.current = photo
     setLoaded(photo)
   }
+}
+
+type LiveTrack = {
+  points: Point[][]
+  person: Uint8Array | null
+  maskWidth: number
+  maskHeight: number
+  missingMs: number
+  lastTick: number
+  euro: Euro[][][] | null
+}
+
+function emptyTrack(): LiveTrack {
+  return { points: [], person: null, maskWidth: 0, maskHeight: 0, missingMs: 0, lastTick: 0, euro: null }
+}
+
+function stepLive(
+  video: HTMLVideoElement,
+  canvas: HTMLCanvasElement,
+  detector: { detectForVideo: (source: HTMLVideoElement, timestamp: number) => { faceLandmarks: { x?: number; y?: number }[][] } },
+  segmenter: { segmentForVideo: (source: HTMLVideoElement, timestamp: number) => { categoryMask?: { getAsUint8Array: () => Uint8Array; close: () => void } | null } } | null,
+  recipe: Recipe,
+  comparing: boolean,
+  track: LiveTrack,
+  fpsSamples: { current: { t: number; fps: number }[] },
+  frameCount: { current: number },
+  now: number,
+) {
+  const dt = track.lastTick === 0 ? 0.016 : Math.max(0.001, (now - track.lastTick) / 1000)
+  track.lastTick = now
+  fpsSamples.current = [...fpsSamples.current.filter((sample) => now - sample.t <= 500), { t: now, fps: 1 / dt }]
+  frameCount.current += 1
+  if (frameCount.current % nextDetectInterval(fpsSamples.current, now) === 0) {
+    const found = detector.detectForVideo(video, now)
+    const raw = (found.faceLandmarks ?? []).slice(0, STUDIO_LIMITS.maxFaces).map((marks) =>
+      Array.from({ length: 478 }, (_, index) => ({
+        x: (marks[index]?.x ?? 0) * video.videoWidth,
+        y: (marks[index]?.y ?? 0) * video.videoHeight,
+      })),
+    )
+    if (raw.length === 0) track.missingMs += dt * 1000
+    else {
+      track.missingMs = 0
+      const smoothed = raw.map((points, index) => smoothPoints(track.euro?.[index] ?? null, points, dt))
+      track.euro = smoothed.map((item) => item.state)
+      track.points = smoothed.map((item) => item.points)
+    }
+    const nose = track.points[0]?.[NOSE_TIP]
+    if (segmenter && nose && raw.length > 0) {
+      const segmented = segmenter.segmentForVideo(video, now)
+      const mask = segmented.categoryMask
+      if (mask) {
+        const categories = new Uint8Array(mask.getAsUint8Array())
+        if (categories.length === video.videoWidth * video.videoHeight) {
+          track.person = personWeights(categories, video.videoWidth, video.videoHeight, nose.x, nose.y)
+          track.maskWidth = video.videoWidth
+          track.maskHeight = video.videoHeight
+        }
+        mask.close()
+      }
+    }
+  }
+  const fit = livePreviewSize(video.videoWidth, video.videoHeight)
+  const visible = track.points.flatMap((points) => {
+    const kept = fadePoints(points, track.missingMs)
+    return kept ? [kept] : []
+  })
+  if (comparing || visible.length === 0) {
+    paintVideo(canvas, video, fit.width, fit.height)
+    return
+  }
+  const shared = scaleAdjust(recipe.faces[0] ?? identityFaceAdjust(), faceFade(track.missingMs))
+  const image = videoFrame(video, fit.width, fit.height)
+  const sx = fit.width / video.videoWidth
+  const sy = fit.height / video.videoHeight
+  const person = track.person && track.maskWidth > 0 ? scaleMask(track.person, track.maskWidth, track.maskHeight, fit.width, fit.height) : null
+  const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null }, faces: visible.map(() => shared) }
+  const out = renderCpu(
+    image,
+    visible.map((points) => ({
+      points: points.map((point) => ({ x: point.x * sx, y: point.y * sy })),
+      score: 1,
+      person,
+      adjust: shared,
+    })),
+    baked,
+  )
+  paintImage(canvas, out)
+}
+
+function paintVideo(canvas: HTMLCanvasElement, video: HTMLVideoElement, width: number, height: number) {
+  canvas.width = width
+  canvas.height = height
+  canvas.getContext("2d")?.drawImage(video, 0, 0, width, height)
+}
+
+function paintImage(canvas: HTMLCanvasElement, image: Image) {
+  canvas.width = image.width
+  canvas.height = image.height
+  canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(image.rgba), image.width, image.height), 0, 0)
+}
+
+function videoFrame(video: HTMLVideoElement, width: number, height: number): Image {
+  const canvas = document.createElement("canvas")
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext("2d")
+  if (!context) throw new Error("วาดไฟล์ไม่ได้")
+  context.drawImage(video, 0, 0, width, height)
+  const data = context.getImageData(0, 0, width, height)
+  return { width, height, rgba: data.data }
+}
+
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 function fillDetected(recipe: Recipe, count: number): Recipe {

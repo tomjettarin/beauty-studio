@@ -59,13 +59,13 @@ export async function createDetector(mode: "IMAGE" | "VIDEO" = "IMAGE") {
   })
 }
 
-export async function createSegmenter() {
+export async function createSegmenter(mode: "IMAGE" | "VIDEO" = "IMAGE") {
   const vision = await import("@mediapipe/tasks-vision")
   const files = await vision.FilesetResolver.forVisionTasks(VISION_WASM_URL)
   const modelAssetBuffer = await loadCheckedAsset(SELFIE_SEGMENTER_BYTES, () => fetchBytes(SELFIE_SEGMENTER_URL))
   return vision.ImageSegmenter.createFromOptions(files, {
     baseOptions: { modelAssetBuffer },
-    runningMode: "IMAGE",
+    runningMode: mode,
     outputCategoryMask: true,
   })
 }

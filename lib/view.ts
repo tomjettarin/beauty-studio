@@ -10,7 +10,7 @@ export function studioView(input: {
   panels: { skin: boolean; shape: boolean; makeup: boolean }
   cameraLine: string | null
 } {
-  const faceTools = input.hasPhoto && input.faceCount > 0 && !input.camera ? true : input.hasPhoto && input.faceCount > 0
+  const faceTools = input.hasPhoto && (input.faceCount > 0 || input.camera)
   return {
     headline: headline(input),
     facePick: input.hasPhoto && !input.camera && input.faceCount > 0,
