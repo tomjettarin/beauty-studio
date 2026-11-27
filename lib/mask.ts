@@ -1,15 +1,23 @@
 import {
   FACE_OVAL,
   LEFT_BROW,
+  LEFT_CHEEK,
   LEFT_EYE,
+  LEFT_EYE_OUTER,
   NOSE_LEFT,
   NOSE_RIGHT,
   OUTER_LIP,
   RIGHT_BROW,
+  RIGHT_CHEEK,
   RIGHT_EYE,
+  RIGHT_EYE_OUTER,
   distance,
+  interocular,
   type Point,
 } from "./topology"
+
+const LEFT_EYE_INNER = 133
+const RIGHT_EYE_INNER = 362
 
 export function rasterPolygon(width: number, height: number, polygon: Point[]): Uint8Array {
   const mask = new Uint8Array(width * height)
@@ -34,6 +42,25 @@ export function skinMask(width: number, height: number, points: Point[], interoc
   }
   const scaled = Number.isFinite(interocularPx) ? interocularPx * 0.02 : 0
   return feather(mask, width, height, Math.max(1, scaled))
+}
+
+export function blushMask(width: number, height: number, points: Point[]): Uint8Array {
+  const mask = new Uint8Array(width * height)
+  const radius = Math.max(interocular(points), 0) * 0.18
+  stampDisk(mask, width, height, points[LEFT_CHEEK], radius)
+  stampDisk(mask, width, height, points[RIGHT_CHEEK], radius)
+  return mask
+}
+
+export function linerMask(width: number, height: number, points: Point[]): Uint8Array {
+  const mask = new Uint8Array(width * height)
+  strokeUpperLid(mask, width, height, points, LEFT_EYE, LEFT_EYE_OUTER, LEFT_EYE_INNER)
+  strokeUpperLid(mask, width, height, points, RIGHT_EYE, RIGHT_EYE_OUTER, RIGHT_EYE_INNER)
+  return mask
+}
+
+export function featherRegion(mask: Uint8Array, width: number, height: number, points: Point[]): Uint8Array {
+  return feather(mask, width, height, Math.max(0, interocular(points) * 0.01))
 }
 
 export function feather(mask: Uint8Array, width: number, height: number, sigmaPx: number): Uint8Array {
@@ -100,6 +127,60 @@ function inside(x: number, y: number, polygon: Point[]): boolean {
     if (x < xAt) hit = !hit
   }
   return hit
+}
+
+function strokeUpperLid(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  points: Point[],
+  eye: readonly number[],
+  outer: number,
+  inner: number,
+) {
+  const polygon = ring(points, eye)
+  const mid = polygon.reduce((sum, point) => sum + point.y, 0) / polygon.length
+  const upper = polygon.filter((point) => point.y <= mid)
+  const thickness = distance(points[outer], points[inner]) * 0.02
+  if (upper.length === 1) {
+    stampDisk(mask, width, height, upper[0], thickness / 2)
+    return
+  }
+  for (let i = 0; i < upper.length - 1; i++) stampSegment(mask, width, height, upper[i], upper[i + 1], thickness / 2)
+}
+
+function stampDisk(mask: Uint8Array, width: number, height: number, center: Point, radius: number) {
+  if (radius <= 0) return
+  const x0 = Math.max(0, Math.floor(center.x - radius))
+  const x1 = Math.min(width - 1, Math.ceil(center.x + radius))
+  const y0 = Math.max(0, Math.floor(center.y - radius))
+  const y1 = Math.min(height - 1, Math.ceil(center.y + radius))
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y) <= radius) mask[y * width + x] = 255
+    }
+  }
+}
+
+function stampSegment(mask: Uint8Array, width: number, height: number, a: Point, b: Point, radius: number) {
+  if (radius <= 0) return
+  const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - radius))
+  const x1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x) + radius))
+  const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y) - radius))
+  const y1 = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y) + radius))
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (segmentDistance(x + 0.5, y + 0.5, a, b) <= radius) mask[y * width + x] = 255
+    }
+  }
+}
+
+function segmentDistance(x: number, y: number, a: Point, b: Point): number {
+  const abx = b.x - a.x
+  const aby = b.y - a.y
+  const len2 = abx * abx + aby * aby
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((x - a.x) * abx + (y - a.y) * aby) / len2))
+  return Math.hypot(x - (a.x + abx * t), y - (a.y + aby * t))
 }
 
 function gaussianKernel(sigma: number, radius: number): Float32Array {

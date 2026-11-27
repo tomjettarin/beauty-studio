@@ -1,7 +1,7 @@
 import { framedSize, sourcePixel } from "./frame"
 import { gradePixel } from "./grade"
 import { applyMakeupPixel } from "./makeup"
-import { rasterPolygon, ring, skinMask } from "./mask"
+import { blushMask, featherRegion, linerMask, rasterPolygon, ring, skinMask } from "./mask"
 import { applyBands, evenChroma, type Rgb } from "./skin"
 import {
   INNER_LIP,
@@ -119,15 +119,16 @@ function frameImage(source: Image, recipe: Recipe): Image {
 
 function buildMasks(width: number, height: number, points: Point[]): MaskSet {
   const eye = union(width, height, [rasterPolygon(width, height, ring(points, LEFT_EYE)), rasterPolygon(width, height, ring(points, RIGHT_EYE))])
+  const soften = (mask: Uint8Array) => featherRegion(mask, width, height, points)
   return {
     skin: skinMask(width, height, points, interocular(points)),
-    lip: rasterPolygon(width, height, ring(points, OUTER_LIP)),
-    blush: new Uint8Array(width * height),
-    shadow: eye,
-    teeth: rasterPolygon(width, height, ring(points, INNER_LIP)),
-    eye,
-    brow: union(width, height, [rasterPolygon(width, height, ring(points, LEFT_BROW)), rasterPolygon(width, height, ring(points, RIGHT_BROW))]),
-    liner: new Uint8Array(width * height),
+    lip: soften(rasterPolygon(width, height, ring(points, OUTER_LIP))),
+    blush: soften(blushMask(width, height, points)),
+    shadow: soften(eye),
+    teeth: soften(rasterPolygon(width, height, ring(points, INNER_LIP))),
+    eye: soften(eye),
+    brow: soften(union(width, height, [rasterPolygon(width, height, ring(points, LEFT_BROW)), rasterPolygon(width, height, ring(points, RIGHT_BROW))])),
+    liner: soften(linerMask(width, height, points)),
   }
 }
 
