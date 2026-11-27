@@ -8,10 +8,11 @@
     "start": "NEXT_TELEMETRY_DISABLED=1 next start -H 0.0.0.0 -p 4327",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test lib/scaffold.test.ts lib/types.test.ts lib/recipe.test.ts lib/looks.test.ts lib/topology.test.ts lib/mask.test.ts lib/warp.test.ts lib/skin.test.ts lib/makeup.test.ts lib/grade.test.ts lib/frame.test.ts lib/composite.test.ts lib/overlay.test.ts lib/runtime.test.ts lib/ingest.test.ts lib/view.test.ts lib/export.test.ts",
+    "test": "tsx --test lib/scaffold.test.ts lib/types.test.ts lib/recipe.test.ts lib/looks.test.ts lib/topology.test.ts lib/mask.test.ts lib/warp.test.ts lib/skin.test.ts lib/makeup.test.ts lib/grade.test.ts lib/frame.test.ts lib/composite.test.ts lib/overlay.test.ts lib/runtime.test.ts lib/ingest.test.ts lib/view.test.ts lib/export.test.ts lib/store.test.ts lib/detect.test.ts",
     "verify": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
