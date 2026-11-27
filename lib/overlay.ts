@@ -72,9 +72,34 @@ export function paintScene(
   recipe: Recipe,
 ): Bitmap {
   const blurred = applyPersonBlur(image, faces, recipe.backgroundBlur)
-  paintStickers(blurred, faces, recipe.stickers)
-  paintTexts(blurred, recipe.texts)
-  return blurred
+  const backed = paintBackdrop(blurred, combinedPerson(blurred, faces), recipe.backgroundHex ?? null)
+  paintStickers(backed, faces, recipe.stickers)
+  paintTexts(backed, recipe.texts)
+  return backed
+}
+
+function combinedPerson(image: Bitmap, faces: { person: Uint8Array | null }[]): Uint8Array | null {
+  const person = new Uint8Array(image.width * image.height)
+  let found = false
+  for (const face of faces) {
+    if (!face.person || face.person.length !== person.length) continue
+    found = true
+    for (let i = 0; i < person.length; i++) if (face.person[i] > person[i]) person[i] = face.person[i]
+  }
+  return found ? person : null
+}
+
+export function paintBackdrop(image: Bitmap, person: Uint8Array | null, hex: string | null): Bitmap {
+  if (!hex || !person || person.length !== image.width * image.height) return image
+  const ink = hexBytes(hex)
+  const rgba = image.rgba.slice()
+  for (let i = 0; i < person.length; i++) {
+    const keep = person[i] / 255
+    rgba[i * 4] = Math.round(image.rgba[i * 4] * keep + ink.r * (1 - keep))
+    rgba[i * 4 + 1] = Math.round(image.rgba[i * 4 + 1] * keep + ink.g * (1 - keep))
+    rgba[i * 4 + 2] = Math.round(image.rgba[i * 4 + 2] * keep + ink.b * (1 - keep))
+  }
+  return { width: image.width, height: image.height, rgba }
 }
 
 function applyPersonBlur(image: Bitmap, faces: { person: Uint8Array | null }[], amount: number): Bitmap {

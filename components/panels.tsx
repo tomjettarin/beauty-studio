@@ -29,6 +29,7 @@ type PanelsProps = {
   onFinish: (key: keyof Finish, value: number, phase: SliderPhase) => void
   onFilter: (finish: Finish) => void
   onId: (ratioW: number, ratioH: number) => void
+  onBackdrop: (hex: string | null) => void
   onTurn: () => void
   onFlip: () => void
   onCrop: (crop: Recipe["frame"]["crop"]) => void
@@ -216,6 +217,13 @@ function Scene(props: PanelsProps) {
       <Slider label="สีสด" min={-50} max={50} value={props.recipe.light.saturation} onChange={(value, phase) => props.onLight("saturation", value, phase)} />
       <Slider label="เบลอฉาก" min={0} max={100} value={props.recipe.backgroundBlur} onChange={(value, phase) => props.onBlur(value, phase)} />
       {props.blurBlocked ? <p className="text-sm text-[#9c3d55]">เบลอฉากใช้ไม่ได้ในรูปนี้</p> : null}
+      <label className="flex items-center justify-between text-sm">
+        สีฉาก
+        <input type="color" defaultValue={props.recipe.backgroundHex ?? "#e7edf2"} aria-label="สีฉาก" onChange={(event) => props.onBackdrop(event.target.value)} />
+      </label>
+      <button type="button" className={chip} onClick={() => props.onBackdrop(null)}>
+        ล้างสีฉาก
+      </button>
       <div className="flex gap-2">
         <button type="button" className={chip} onClick={props.onTurn}>
           หมุน

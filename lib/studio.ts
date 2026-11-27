@@ -33,6 +33,7 @@ export function framedOriginal(recipe: Recipe): Recipe {
     light: { exposure: 0, contrast: 0, warmth: 0, saturation: 0 },
     finish: identityFinish(),
     backgroundBlur: 0,
+    backgroundHex: null,
     stickers: [],
     texts: [],
   }

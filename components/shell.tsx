@@ -519,6 +519,7 @@ export function Shell() {
               const size = framedSize(photo.original.width, photo.original.height, { ...draftRef.current.frame, crop: null })
               void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop: idCrop(size.width, size.height, ratioW, ratioH) } })
             }}
+            onBackdrop={(hex) => push({ ...draftRef.current, backgroundHex: hex })}
             onTurn={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, turns: nextTurn(draftRef.current.frame.turns) } })}
             onFlip={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, flipX: !draftRef.current.frame.flipX } })}
             onCrop={(crop) => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop } })}
