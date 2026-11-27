@@ -1,0 +1,8 @@
+{
+  "name": "sharp",
+  "version": "0.35.5",
+  "private": true,
+  "description": "Stand-in so this app does not install libvips.",
+  "license": "MIT",
+  "main": "index.js"
+}

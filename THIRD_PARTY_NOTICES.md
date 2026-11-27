@@ -27,3 +27,5 @@ Noto Sans Thai and Noto Serif Thai are loaded through `next/font` and are under 
 `@napi-rs/canvas` is MIT and is used to encode PNG and JPEG when this process has no `OffscreenCanvas`. The browser path uses `OffscreenCanvas` and does not load that package. The package embeds Google Skia, published by the Skia project under the BSD-3-Clause license.
 
 `fake-indexeddb` is Apache-2.0 and is a test double for the original-photo store. The app itself uses the browser's IndexedDB.
+
+Next.js lists `sharp` as an optional dependency. Installing that package also installs `@img/sharp-libvips`, which is LGPL-3.0-or-later. This repo overrides `sharp` with `stubs/sharp`, an MIT file that throws if it is called, so libvips is not installed and not shipped. `lib/licenses.test.ts` checks the lockfile for the absence of `@img/sharp-libvips` and checks that `sharp` resolves to that stub. The app does not use Next image optimization.
