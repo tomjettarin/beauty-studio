@@ -26,7 +26,10 @@ import {
   scaleMask,
   writeAdjust,
 } from "../lib/studio"
+import { quietThirdPartyLogs } from "../lib/quiet"
 import { NOSE_TIP, type Point } from "../lib/topology"
+
+quietThirdPartyLogs()
 import { STUDIO_LIMITS, emptyRecipe, identityFaceAdjust, type FaceAdjust, type Recipe, type StickerKind } from "../lib/types"
 import { studioView } from "../lib/view"
 import { Panels, type SliderPhase } from "./panels"
