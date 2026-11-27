@@ -85,6 +85,8 @@ test("the class under the nose is the person, including class zero", () => {
 test("the studio page offers the spec actions and no outbound app link", () => {
   const source = readFileSync(new URL("../components/shell.tsx", import.meta.url), "utf8")
   assert.doesNotMatch(source, /anchor: "nose"/)
+  const openFile = source.slice(source.indexOf("async function openFile"), source.indexOf("async function readFaces"))
+  assert.match(openFile, /setCameraError\(false\)/)
   assert.match(source, /เปิดรูป/)
   assert.match(source, /เปิดกล้อง/)
   assert.match(source, /เลิกทำ/)

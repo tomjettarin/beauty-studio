@@ -205,6 +205,7 @@ export function Shell() {
       return
     }
     setNotice(null)
+    setCameraError(false)
     stopCamera()
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" })
     const fitted = bitmapToImage(bitmap)
