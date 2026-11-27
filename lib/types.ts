@@ -65,13 +65,15 @@ export type TextLayer = { id: string; body: string; x: Milli; y: Milli; size: Mi
 
 export type Curve = [number, number, number, number, number]
 
+export type BandAdjust = { hue: Milli; sat: Milli; light: Milli }
+
 export type ColorBands = {
-  red: Milli
-  yellow: Milli
-  green: Milli
-  cyan: Milli
-  blue: Milli
-  magenta: Milli
+  red: BandAdjust
+  yellow: BandAdjust
+  green: BandAdjust
+  cyan: BandAdjust
+  blue: BandAdjust
+  magenta: BandAdjust
 }
 
 export type Finish = {

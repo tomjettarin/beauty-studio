@@ -663,17 +663,23 @@ export function Shell() {
               }
               push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: null, cube: text } })
             }}
-            onCurve={(index, value, phase) => {
+            onCurve={(channel, index, value, phase) => {
               const finish = draftRef.current.finish ?? identityFinish()
-              const base = finish.curves?.r ?? identityCurve()
-              const next = [...base] as [number, number, number, number, number]
-              next[index] = value
-              slide({ ...draftRef.current, finish: { ...finish, curves: { r: next, g: next, b: next } } }, phase)
+              const curves = finish.curves ?? { r: identityCurve(), g: identityCurve(), b: identityCurve() }
+              const keys = channel === "all" ? (["r", "g", "b"] as const) : ([channel] as const)
+              const next = { ...curves }
+              for (const key of keys) {
+                const copy = [...curves[key]] as [number, number, number, number, number]
+                copy[index] = value
+                next[key] = copy
+              }
+              slide({ ...draftRef.current, finish: { ...finish, curves: next } }, phase)
             }}
-            onBand={(key: keyof ColorBands, value, phase) => {
+            onBand={(key: keyof ColorBands, part, value, phase) => {
               const finish = draftRef.current.finish ?? identityFinish()
-              const bands = finish.bands ?? { red: 0, yellow: 0, green: 0, cyan: 0, blue: 0, magenta: 0 }
-              slide({ ...draftRef.current, finish: { ...finish, bands: { ...bands, [key]: value } } }, phase)
+              const zero = { hue: 0, sat: 0, light: 0 }
+              const bands = finish.bands ?? { red: zero, yellow: zero, green: zero, cyan: zero, blue: zero, magenta: zero }
+              slide({ ...draftRef.current, finish: { ...finish, bands: { ...bands, [key]: { ...bands[key], [part]: value } } } }, phase)
             }}
             onClear={() => push({ ...draftRef.current, backgroundClear: !draftRef.current.backgroundClear, backgroundPhoto: false })}
             onPhoto={(file) => void onPhoto(file)}

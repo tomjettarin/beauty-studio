@@ -48,8 +48,8 @@ type PanelsProps = {
   onBorder: (id: string | null) => void
   onLut: (id: string | null) => void
   onCube: (text: string) => void
-  onCurve: (index: number, value: number, phase: SliderPhase) => void
-  onBand: (key: keyof ColorBands, value: number, phase: SliderPhase) => void
+  onCurve: (channel: "all" | "r" | "g" | "b", index: number, value: number, phase: SliderPhase) => void
+  onBand: (key: keyof ColorBands, part: "hue" | "sat" | "light", value: number, phase: SliderPhase) => void
   onClear: () => void
   onPhoto: (file: File) => void
   onCollage: (files: File[], layout: "2" | "3" | "4" | "6") => void
@@ -201,8 +201,21 @@ function Makeup({ face, locked, ...props }: PanelsProps & { face: FaceAdjust; lo
   )
 }
 
+const BANDS = [
+  ["red", "แดง"],
+  ["yellow", "เหลือง"],
+  ["green", "เขียว"],
+  ["cyan", "ฟ้าอมเขียว"],
+  ["blue", "น้ำเงิน"],
+  ["magenta", "ม่วง"],
+] as const
+
 function FinishPanel(props: PanelsProps) {
   const finish = props.recipe.finish ?? identityFinish()
+  const [channel, setChannel] = useState<"all" | "r" | "g" | "b">("all")
+  const [band, setBand] = useState<(typeof BANDS)[number][0]>("red")
+  const curve = (channel === "all" ? finish.curves?.r : finish.curves?.[channel]) ?? identityCurve()
+  const adjust = finish.bands?.[band] ?? { hue: 0, sat: 0, light: 0 }
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -219,27 +232,34 @@ function FinishPanel(props: PanelsProps) {
       <Slider label="เกรน" min={0} max={100} value={finish.grain} onChange={(value, phase) => props.onFinish("grain", value, phase)} />
       <Slider label="ขาวดำ" min={0} max={100} value={finish.mono} onChange={(value, phase) => props.onFinish("mono", value, phase)} />
       <p className="text-sm text-[#415062]">เส้นโค้ง</p>
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ["all", "ทั้งหมด"],
+            ["r", "แดง"],
+            ["g", "เขียว"],
+            ["b", "น้ำเงิน"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" className={channel === id ? chipOn : chip} onClick={() => setChannel(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
       {["เงา", "กลางต่ำ", "กลาง", "กลางสูง", "สว่าง"].map((label, index) => (
-        <Slider
-          key={label}
-          label={label}
-          min={0}
-          max={100}
-          value={finish.curves?.r[index] ?? identityCurve()[index]}
-          onChange={(value, phase) => props.onCurve(index, value, phase)}
-        />
+        <Slider key={label} label={label} min={0} max={100} value={curve[index]} onChange={(value, phase) => props.onCurve(channel, index, value, phase)} />
       ))}
       <p className="text-sm text-[#415062]">สีแยกช่วง</p>
-      {(["red", "yellow", "green", "cyan", "blue", "magenta"] as const).map((key) => (
-        <Slider
-          key={key}
-          label={{ red: "แดง", yellow: "เหลือง", green: "เขียว", cyan: "ฟ้าอมเขียว", blue: "น้ำเงิน", magenta: "ม่วง" }[key]}
-          min={-50}
-          max={50}
-          value={finish.bands?.[key] ?? 0}
-          onChange={(value, phase) => props.onBand(key, value, phase)}
-        />
-      ))}
+      <div className="flex flex-wrap gap-2">
+        {BANDS.map(([id, label]) => (
+          <button key={id} type="button" className={band === id ? chipOn : chip} onClick={() => setBand(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <Slider label="เฉดช่วง" min={-50} max={50} value={adjust.hue} onChange={(value, phase) => props.onBand(band, "hue", value, phase)} />
+      <Slider label="อิ่มตัว" min={-50} max={50} value={adjust.sat} onChange={(value, phase) => props.onBand(band, "sat", value, phase)} />
+      <Slider label="สว่างช่วง" min={-50} max={50} value={adjust.light} onChange={(value, phase) => props.onBand(band, "light", value, phase)} />
       <div className="flex flex-wrap gap-2">
         {LUTS.map((lut) => (
           <button key={lut.id} type="button" className={chip} onClick={() => props.onLut(lut.id === "plain" ? null : lut.id)}>

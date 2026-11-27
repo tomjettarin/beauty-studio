@@ -58,20 +58,30 @@ export function applyBands(pixel: Rgb, bands: ColorBands): Rgb {
   else hue = (pixel.r - pixel.g) / delta + 4
   hue = (hue / 6 + 1) % 1
   const names = ["red", "yellow", "green", "cyan", "blue", "magenta"] as const
-  const amount = bands[names[Math.round(hue * 6) % 6]] / 50
-  if (amount === 0) return pixel
-  const light = (max + min) / 2
-  return {
-    r: clamp01(pixel.r + (pixel.r - light) * amount),
-    g: clamp01(pixel.g + (pixel.g - light) * amount),
-    b: clamp01(pixel.b + (pixel.b - light) * amount),
+  const band = bands[names[Math.round(hue * 6) % 6]]
+  if (band.hue === 0 && band.sat === 0 && band.light === 0) return pixel
+  let next = pixel
+  if (band.sat !== 0) {
+    const amount = band.sat / 50
+    const mid = (max + min) / 2
+    next = {
+      r: clamp01(next.r + (next.r - mid) * amount),
+      g: clamp01(next.g + (next.g - mid) * amount),
+      b: clamp01(next.b + (next.b - mid) * amount),
+    }
   }
+  if (band.hue !== 0) next = hueShift(next, band.hue)
+  if (band.light !== 0) {
+    const lift = (band.light / 50) * 0.25
+    next = { r: clamp01(next.r + lift), g: clamp01(next.g + lift), b: clamp01(next.b + lift) }
+  }
+  return next
 }
 
 function finishIsPlain(finish: Finish): boolean {
   if (finish.hue !== 0 || finish.clarity !== 0 || finish.sharpen !== 0 || finish.vignette !== 0 || finish.grain !== 0 || finish.mono !== 0) return false
   if (finish.lut || finish.cube) return false
-  if (finish.bands && Object.values(finish.bands).some((value) => value !== 0)) return false
+  if (finish.bands && Object.values(finish.bands).some((band) => band.hue !== 0 || band.sat !== 0 || band.light !== 0)) return false
   if (finish.curves && (["r", "g", "b"] as const).some((key) => finish.curves?.[key].some((value, index) => value !== index * 25))) return false
   return true
 }

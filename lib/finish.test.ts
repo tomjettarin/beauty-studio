@@ -48,13 +48,41 @@ test("clarity lifts a bright pixel above a flat neighborhood", () => {
   assert.ok(out.rgba[16] > 180)
 })
 
+const quietBand = { hue: 0, sat: 0, light: 0 }
+const bands = (red: { hue: number; sat: number; light: number }) => ({
+  red,
+  yellow: quietBand,
+  green: quietBand,
+  cyan: quietBand,
+  blue: quietBand,
+  magenta: quietBand,
+})
+
 test("a mid curve lifts gray and a red band leaves blue alone", () => {
   assert.equal(applyCurve(0.5, identityCurve()), 0.5)
   assert.ok(applyCurve(0.5, [0, 25, 80, 75, 100]) > 0.6)
-  const red = applyBands({ r: 0.8, g: 0.2, b: 0.2 }, { red: 50, yellow: 0, green: 0, cyan: 0, blue: 0, magenta: 0 })
-  const blue = applyBands({ r: 0.2, g: 0.2, b: 0.8 }, { red: 50, yellow: 0, green: 0, cyan: 0, blue: 0, magenta: 0 })
+  const red = applyBands({ r: 0.8, g: 0.2, b: 0.2 }, bands({ hue: 0, sat: 50, light: 0 }))
+  const blue = applyBands({ r: 0.2, g: 0.2, b: 0.8 }, bands({ hue: 0, sat: 50, light: 0 }))
   assert.ok(red.r > 0.8)
   assert.equal(blue.b, 0.8)
+})
+
+test("a red curve and a red hue leave the other channel and the other hue alone", () => {
+  const gray = new Uint8ClampedArray([128, 128, 128, 255])
+  const lifted = applyFinish(
+    { width: 1, height: 1, rgba: gray },
+    { ...identityFinish(), curves: { r: [0, 25, 80, 75, 100], g: identityCurve(), b: identityCurve() } },
+  )
+  assert.ok(lifted.rgba[0] > 150)
+  assert.equal(lifted.rgba[1], 128)
+  assert.equal(lifted.rgba[2], 128)
+  const turned = applyBands({ r: 0.9, g: 0.1, b: 0.1 }, bands({ hue: 50, sat: 0, light: 0 }))
+  const untouched = applyBands({ r: 0.1, g: 0.1, b: 0.9 }, bands({ hue: 50, sat: 0, light: 0 }))
+  assert.ok(turned.b > 0.1)
+  assert.equal(untouched.b, 0.9)
+  const brighter = applyBands({ r: 0.6, g: 0.1, b: 0.1 }, bands({ hue: 0, sat: 0, light: 50 }))
+  assert.ok(brighter.r > 0.6)
+  assert.equal(applyBands({ r: 0.1, g: 0.1, b: 0.6 }, bands({ hue: 0, sat: 0, light: 50 })).b, 0.6)
 })
 
 test("a square photo cropped to 2:3 keeps the middle", () => {
