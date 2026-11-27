@@ -288,11 +288,13 @@ const SHAPE_CAP = {
 
 `off` คืนหน้าเป้าหมายสู่ `identityFaceAdjust()` ตั้ง `light.exposure` เป็น 0 และ `backgroundBlur` เป็น 0 สติกเกอร์ ข้อความ เฟรม และแสงตัวอื่นคงเดิม ปุ่ม «ปิด» จึงปิดของที่ลุคและสไลเดอร์หน้าทำไว้ ไม่ได้ลบข้อความที่ผู้ใช้พิมพ์
 
-`natural` เขียน skin.smooth 28, skin.texture 80, skin.even 18, shape.eye 6, makeup.teeth 20, light.exposure 4
+`natural` เขียน skin.smooth 46, skin.texture 68, skin.even 34, shape.eye 14, makeup.lip.amount 28, makeup.blush.amount 24, makeup.teeth 36, light.exposure 14, light.saturation 12
 
-`studio` เขียน skin.smooth 48, skin.texture 70, skin.even 30, shape.eye 12, shape.jaw 10, makeup.teeth 40, makeup.eyeBright 25, light.exposure 8, backgroundBlur 12
+`studio` เขียน skin.smooth 72, skin.texture 48, skin.even 52, shape.eye 24, shape.jaw 20, shape.cheek 14, makeup.lip.amount 46, makeup.blush.amount 36, makeup.teeth 58, makeup.eyeBright 45, light.exposure 20, light.saturation 18, light.warmth 8, backgroundBlur 30
 
-`glam` เขียน skin.smooth 70, skin.texture 55, skin.even 40, shape.eye 22, shape.jaw 18, shape.cheek 14, makeup.lip.amount 55, makeup.blush.amount 30, makeup.teeth 55, makeup.eyeBright 35, light.exposure 8
+`glam` เขียน skin.smooth 90, skin.texture 32, skin.even 68, shape.eye 38, shape.jaw 32, shape.cheek 26, makeup.lip.amount 82, makeup.blush.amount 64, makeup.teeth 80, makeup.eyeBright 60, light.exposure 22, light.saturation 28, light.warmth 14, backgroundBlur 0
+
+สลับลุคแล้ว `backgroundBlur` ของลุคใหม่ทับค่าเดิม ธรรมชาติและชัดเป็น 0 สตูดิโอเป็น 30 ปิดเป็น 0
 
 ไม่มีลุคใดตั้งสไลเดอร์ถึง ±50 ลุคคือจุดเริ่มที่ยังเป็นหน้าคนเดิม ไม่ใช่เพดานของสไลเดอร์
 

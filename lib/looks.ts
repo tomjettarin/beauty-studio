@@ -8,29 +8,40 @@ function paint(face: FaceAdjust, look: LookId): FaceAdjust {
   if (look === "natural") {
     return {
       ...face,
-      skin: { smooth: 28, texture: 80, even: 18 },
-      shape: { ...face.shape, eye: 6 },
-      makeup: { ...face.makeup, teeth: 20 },
+      skin: { smooth: 46, texture: 68, even: 34 },
+      shape: { ...face.shape, eye: 14 },
+      makeup: {
+        ...face.makeup,
+        lip: { ...face.makeup.lip, amount: 28 },
+        blush: { ...face.makeup.blush, amount: 24 },
+        teeth: 36,
+      },
     }
   }
   if (look === "studio") {
     return {
       ...face,
-      skin: { smooth: 48, texture: 70, even: 30 },
-      shape: { ...face.shape, eye: 12, jaw: 10 },
-      makeup: { ...face.makeup, teeth: 40, eyeBright: 25 },
+      skin: { smooth: 72, texture: 48, even: 52 },
+      shape: { ...face.shape, eye: 24, jaw: 20, cheek: 14 },
+      makeup: {
+        ...face.makeup,
+        lip: { ...face.makeup.lip, amount: 46 },
+        blush: { ...face.makeup.blush, amount: 36 },
+        teeth: 58,
+        eyeBright: 45,
+      },
     }
   }
   return {
     ...face,
-    skin: { smooth: 70, texture: 55, even: 40 },
-    shape: { ...face.shape, eye: 22, jaw: 18, cheek: 14 },
+    skin: { smooth: 90, texture: 32, even: 68 },
+    shape: { ...face.shape, eye: 38, jaw: 32, cheek: 26 },
     makeup: {
       ...face.makeup,
-      lip: { ...face.makeup.lip, amount: 55 },
-      blush: { ...face.makeup.blush, amount: 30 },
-      teeth: 55,
-      eyeBright: 35,
+      lip: { ...face.makeup.lip, amount: 82 },
+      blush: { ...face.makeup.blush, amount: 64 },
+      teeth: 80,
+      eyeBright: 60,
     },
   }
 }
@@ -43,9 +54,9 @@ export function applyLook(recipe: Recipe, look: LookId, target: number | "all"):
     next = writeFace(next, index, paint(next.faces[index], look))
   }
   if (look === "off") {
-    return { ...next, light: { ...next.light, exposure: 0 }, backgroundBlur: 0 }
+    return { ...next, light: { ...next.light, exposure: 0, saturation: 0, warmth: 0 }, backgroundBlur: 0 }
   }
-  if (look === "natural") return { ...next, light: { ...next.light, exposure: 4 } }
-  if (look === "studio") return { ...next, light: { ...next.light, exposure: 8 }, backgroundBlur: 12 }
-  return { ...next, light: { ...next.light, exposure: 8 } }
+  if (look === "natural") return { ...next, light: { ...next.light, exposure: 14, saturation: 12, warmth: 0 }, backgroundBlur: 0 }
+  if (look === "studio") return { ...next, light: { ...next.light, exposure: 20, saturation: 18, warmth: 8 }, backgroundBlur: 30 }
+  return { ...next, light: { ...next.light, exposure: 22, saturation: 28, warmth: 14 }, backgroundBlur: 0 }
 }
