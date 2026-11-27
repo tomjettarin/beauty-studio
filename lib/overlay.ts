@@ -125,7 +125,13 @@ function paintStickers(image: Bitmap, faces: { points: Point[] }[], stickers: St
 }
 
 function paintTexts(image: Bitmap, texts: TextLayer[]) {
-  for (const text of clipTexts(texts)) {
+  const layers = clipTexts(texts).filter((text) => text.body.length > 0)
+  if (layers.length === 0) return
+  if (typeof OffscreenCanvas !== "undefined") {
+    paintSystemText(image, layers)
+    return
+  }
+  for (const text of layers) {
     if (text.body.length === 0) continue
     const box = textBox(image.width, image.height, text)
     const ink = hexBytes(text.hex)
@@ -147,6 +153,23 @@ function paintTexts(image: Bitmap, texts: TextLayer[]) {
       })
     }
   }
+}
+
+function paintSystemText(image: Bitmap, texts: TextLayer[]) {
+  const canvas = new OffscreenCanvas(image.width, image.height)
+  const context = canvas.getContext("2d")
+  if (!context) return
+  context.putImageData(new ImageData(new Uint8ClampedArray(image.rgba), image.width, image.height), 0, 0)
+  const family = typeof document === "undefined" ? "sans-serif" : getComputedStyle(document.body).fontFamily
+  context.textAlign = "center"
+  context.textBaseline = "middle"
+  for (const text of texts) {
+    const box = textBox(image.width, image.height, text)
+    context.fillStyle = text.hex
+    context.font = `${box.fontPx}px ${family}`
+    context.fillText(text.body, box.cx, box.cy)
+  }
+  image.rgba.set(context.getImageData(0, 0, image.width, image.height).data)
 }
 
 const BLOCK = ["11111", "10001", "10001", "10001", "10001", "10001", "11111"]

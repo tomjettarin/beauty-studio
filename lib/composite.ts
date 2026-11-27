@@ -104,7 +104,7 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
   return paintScene({ width: size.width, height: size.height, rgba: out }, faces, recipe)
 }
 
-function frameImage(source: Image, recipe: Recipe): Image {
+export function frameImage(source: Image, recipe: Recipe): Image {
   const size = framedSize(source.width, source.height, recipe.frame)
   const rgba = new Uint8ClampedArray(size.width * size.height * 4)
   for (let y = 0; y < size.height; y++) {
