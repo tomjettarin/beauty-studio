@@ -331,7 +331,7 @@ function ShapePanel({ face, locked, ...props }: PanelsProps & { face: FaceAdjust
           </button>
         ))}
       </div>
-      <Slider label="ขนาดแปรง" min={4} max={28} value={props.brushSize} onChange={(value) => props.onBrushSize(value)} />
+      <Slider label="ขนาดแปรง" min={1} max={28} value={props.brushSize} onChange={(value) => props.onBrushSize(value)} />
       <Slider label="น้ำหนัก" min={20} max={100} value={props.brushStrength} onChange={(value) => props.onBrushStrength(value)} />
       <p className="text-sm text-[#415062]">แตะบนรูปเพื่อลบจุดหรือปัดรูปร่าง วงกลมบนรูปคือขนาดแปรง และไม่ถูกบันทึกตอนส่งออก</p>
     </fieldset>
