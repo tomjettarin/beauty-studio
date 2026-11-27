@@ -110,12 +110,14 @@ test("blush and liner change only their own regions", () => {
   })
   points[33] = { x: 14, y: 40 }
   points[133] = { x: 114, y: 40 }
-  points[263] = { x: 114, y: 40 }
-  RIGHT_EYE.forEach((index) => {
-    points[index] = { x: 4, y: 4 }
+  RIGHT_EYE.forEach((index, i) => {
+    const angle = (i / RIGHT_EYE.length) * Math.PI * 2
+    points[index] = { x: 100 + Math.cos(angle) * 6, y: 40 + Math.sin(angle) * 4 }
   })
-  points[50] = { x: 40, y: 96 }
-  points[280] = { x: 88, y: 96 }
+  points[263] = { x: 114, y: 40 }
+  points[362] = { x: 90, y: 40 }
+  points[50] = { x: 30, y: 50 }
+  points[280] = { x: 100, y: 50 }
   const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
   const face = recipe.faces[0]
   face.makeup.blush.hex = "#000000"
@@ -123,9 +125,10 @@ test("blush and liner change only their own regions", () => {
   face.makeup.liner = 100
   const out = renderCpu(source, [{ points, adjust: face, score: 1, person: null }], recipe)
   const at = (x: number, y: number) => out.rgba[(y * size + x) * 4]
-  assert.notEqual(at(40, 96), 255)
+  assert.notEqual(at(14, 98), 255)
+  assert.equal(at(64, 64), 255)
   assert.notEqual(at(64, 40), 255)
-  assert.equal(at(64, 70), 255)
+  assert.equal(at(64, 110), 255)
   assert.equal(at(2, 2), 255)
 })
 

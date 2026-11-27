@@ -6,6 +6,7 @@ import {
   LEFT_EYE_OUTER,
   NOSE_LEFT,
   NOSE_RIGHT,
+  NOSE_TIP,
   OUTER_LIP,
   RIGHT_BROW,
   RIGHT_CHEEK,
@@ -46,10 +47,23 @@ export function skinMask(width: number, height: number, points: Point[], interoc
 
 export function blushMask(width: number, height: number, points: Point[]): Uint8Array {
   const mask = new Uint8Array(width * height)
-  const radius = Math.max(interocular(points), 0) * 0.18
-  stampDisk(mask, width, height, points[LEFT_CHEEK], radius)
-  stampDisk(mask, width, height, points[RIGHT_CHEEK], radius)
+  const span = Math.max(interocular(points), 0)
+  const radius = span * 0.22
+  stampDisk(mask, width, height, cheekApple(points, LEFT_CHEEK, -1), radius)
+  stampDisk(mask, width, height, cheekApple(points, RIGHT_CHEEK, 1), radius)
+  subtract(mask, rasterCircle(width, height, points[NOSE_TIP], span * 0.22))
+  subtract(mask, rasterCircle(width, height, points[NOSE_LEFT], span * 0.12))
+  subtract(mask, rasterCircle(width, height, points[NOSE_RIGHT], span * 0.12))
+  subtract(mask, rasterPolygon(width, height, ring(points, OUTER_LIP)))
+  subtract(mask, rasterPolygon(width, height, ring(points, LEFT_EYE)))
+  subtract(mask, rasterPolygon(width, height, ring(points, RIGHT_EYE)))
   return mask
+}
+
+function cheekApple(points: Point[], index: number, side: -1 | 1): Point {
+  const span = Math.max(interocular(points), 1)
+  const cheek = points[index] ?? { x: 0, y: 0 }
+  return { x: cheek.x + side * span * 0.16, y: cheek.y + span * 0.48 }
 }
 
 export function linerMask(width: number, height: number, points: Point[]): Uint8Array {

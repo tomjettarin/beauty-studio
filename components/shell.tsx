@@ -529,7 +529,7 @@ export function Shell() {
             onAddSticker={(kind: StickerKind) =>
               push({
                 ...draftRef.current,
-                stickers: clipStickers([...draftRef.current.stickers, { id: crypto.randomUUID(), kind, anchor: "nose", dx: 0, dy: 0, scale: 40, face: target }]),
+                stickers: clipStickers([...draftRef.current.stickers, { id: crypto.randomUUID(), kind, anchor: "forehead", dx: 0, dy: -0.35, scale: 40, face: target }]),
               })
             }
             onSticker={(id, patch, phase) =>
