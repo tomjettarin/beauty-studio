@@ -59,6 +59,11 @@ export function displacementAt(x: number, y: number, points: Point[], shape: Sha
   return { dx, dy }
 }
 
+export function coverageWeight(width: number, height: number, points: Point[], person: Uint8Array | null): Uint8Array {
+  if (person && person.length === width * height) return person
+  return ovalWeight(width, height, points)
+}
+
 export function warpField(
   width: number,
   height: number,
@@ -68,7 +73,7 @@ export function warpField(
   const cols = Math.ceil(width / stride)
   const rows = Math.ceil(height / stride)
   const data = new Float32Array(cols * rows * 2)
-  const weights = faces.map((face) => (face.person ? null : ovalWeight(width, height, face.points)))
+  const weights = faces.map((face) => coverageWeight(width, height, face.points, face.person))
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const x = col * stride
@@ -77,7 +82,7 @@ export function warpField(
       let dy = 0
       faces.forEach((face, index) => {
         const pull = displacementAt(x, y, face.points, face.shape)
-        const weight = face.person ? maskAt(face.person, width, height, x, y) : weights[index]![y * width + x] / 255
+        const weight = maskAt(weights[index], width, height, x, y)
         dx += pull.dx * weight
         dy += pull.dy * weight
       })

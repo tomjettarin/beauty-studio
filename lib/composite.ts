@@ -1,4 +1,5 @@
 import { framedSize, sourcePixel } from "./frame"
+import { paintScene } from "./overlay"
 import { gradePixel } from "./grade"
 import { applyMakeupPixel } from "./makeup"
 import { blushMask, featherRegion, linerMask, rasterPolygon, ring, skinMask } from "./mask"
@@ -14,7 +15,7 @@ import {
   type Point,
 } from "./topology"
 import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
-import { displacementAt } from "./warp"
+import { coverageWeight, displacementAt } from "./warp"
 
 export type Image = { width: number; height: number; rgba: Uint8ClampedArray }
 
@@ -39,6 +40,7 @@ type MaskSet = {
 export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): Image {
   const size = framedSize(source.width, source.height, recipe.frame)
   const framed = frameImage(source, recipe)
+  const coverage = faces.map((face) => coverageWeight(size.width, size.height, face.points, face.person))
   const warped = new Float32Array(size.width * size.height * 3)
   const alpha = new Uint8Array(size.width * size.height)
   for (let y = 0; y < size.height; y++) {
@@ -49,7 +51,7 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
         if (face.score < 0.5) return
         const adjust = recipe.faces[index] ?? face.adjust ?? identityFaceAdjust()
         const pull = displacementAt(x, y, face.points, adjust.shape)
-        const weight = weightAt(face, size.width, size.height, x, y)
+        const weight = coverage[index][y * size.width + x] / 255
         dx += pull.dx * weight
         dy += pull.dy * weight
       })
@@ -99,7 +101,7 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
     out[i * 4 + 2] = Math.round(color.b * 255)
     out[i * 4 + 3] = alpha[i]
   }
-  return { width: size.width, height: size.height, rgba: out }
+  return paintScene({ width: size.width, height: size.height, rgba: out }, faces, recipe)
 }
 
 function frameImage(source: Image, recipe: Recipe): Image {
@@ -136,12 +138,6 @@ function union(width: number, height: number, masks: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(width * height)
   for (const mask of masks) for (let i = 0; i < out.length; i++) if (mask[i]) out[i] = 255
   return out
-}
-
-function weightAt(face: RenderFace, width: number, height: number, x: number, y: number): number {
-  if (!face.person) return 1
-  if (x < 0 || y < 0 || x >= width || y >= height) return 0
-  return face.person[y * width + x] / 255
 }
 
 function sample(image: Image, x: number, y: number): Rgb & { a: number } {

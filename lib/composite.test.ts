@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { renderCpu, type Image } from "./composite"
 import { fillFacesIfEmpty } from "./recipe"
+import { warpField } from "./warp"
 import { emptyRecipe } from "./types"
 import { FACE_OVAL, LEFT_EYE, OUTER_LIP, RIGHT_EYE } from "./topology"
 
@@ -54,6 +55,19 @@ test("a rejected face score does not move pixels when only the jaw slider is set
   const moved = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
   assert.deepEqual(held.rgba, source.rgba)
   assert.notDeepEqual(moved.rgba, source.rgba)
+})
+
+test("a missing person mask uses the same oval falloff as the warp field", () => {
+  const source = noisyImage(48)
+  const points = placedFace(48)
+  const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
+  recipe.faces[0].shape.jaw = 50
+  const out = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
+  const field = warpField(48, 48, [{ points, shape: recipe.faces[0].shape, person: null }], 1)
+  const index = 5 * 48 + 14
+  assert.ok(Math.hypot(field.data[index * 2], field.data[index * 2 + 1]) < 0.05)
+  assert.equal(out.rgba[index * 4], source.rgba[index * 4])
+  assert.notDeepEqual(out.rgba, source.rgba)
 })
 
 test("lipstick on face 0 leaves the other pixel alone", () => {
