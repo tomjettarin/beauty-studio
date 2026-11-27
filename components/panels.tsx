@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react"
 import type { Preset } from "../lib/recipe"
 import type { LookId } from "../lib/looks"
-import { identityFaceAdjust, type FaceAdjust, type Recipe, type Sticker, type StickerKind, type TextLayer } from "../lib/types"
+import { FILTERS, identityFinish } from "../lib/finish"
+import { identityFaceAdjust, type FaceAdjust, type Finish, type Recipe, type Sticker, type StickerKind, type TextLayer } from "../lib/types"
 
 export type SliderPhase = "drag" | "commit"
 
@@ -25,6 +26,9 @@ type PanelsProps = {
   onUnitMakeup: (key: "liner" | "brow" | "teeth" | "eyeBright", value: number, phase: SliderPhase) => void
   onLight: (key: keyof Recipe["light"], value: number, phase: SliderPhase) => void
   onBlur: (value: number, phase: SliderPhase) => void
+  onFinish: (key: keyof Finish, value: number, phase: SliderPhase) => void
+  onFilter: (finish: Finish) => void
+  onId: (ratioW: number, ratioH: number) => void
   onTurn: () => void
   onFlip: () => void
   onCrop: (crop: Recipe["frame"]["crop"]) => void
@@ -38,7 +42,7 @@ type PanelsProps = {
   onApplyPreset: (preset: Preset) => void
 }
 
-const TABS = ["ลุค", "ผิว", "รูปหน้า", "เมคอัพ", "แสงและฉาก"] as const
+const TABS = ["ลุค", "ผิว", "รูปหน้า", "เมคอัพ", "แสงและฉาก", "ฟิลเตอร์"] as const
 
 export function Panels(props: PanelsProps) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("ลุค")
@@ -86,14 +90,15 @@ export function Panels(props: PanelsProps) {
         ) : null}
         {tab === "เมคอัพ" ? <Makeup face={face} locked={locked} {...props} /> : null}
         {tab === "แสงและฉาก" ? <Scene {...props} /> : null}
+        {tab === "ฟิลเตอร์" ? <FinishPanel {...props} /> : null}
       </div>
-      <div className="sticky bottom-0 grid grid-cols-5 gap-1 border-t border-[#c5d0da] bg-[#f7fafc] p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="sticky bottom-0 flex gap-1 overflow-x-auto border-t border-[#c5d0da] bg-[#f7fafc] p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {TABS.map((name) => (
           <button
             key={name}
             type="button"
             aria-pressed={tab === name}
-            className={`rounded-xl px-1 py-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9c3d55] ${tab === name ? "bg-[#1c2430] text-white" : "text-[#415062] hover:bg-[#e7edf2]"}`}
+            className={`shrink-0 rounded-xl px-2 py-2 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9c3d55] ${tab === name ? "bg-[#1c2430] text-white" : "text-[#415062] hover:bg-[#e7edf2]"}`}
             onClick={() => setTab(name)}
           >
             {name}
@@ -166,6 +171,38 @@ function Makeup({ face, locked, ...props }: PanelsProps & { face: FaceAdjust; lo
       <Slider label="ฟันขาว" min={0} max={100} value={face.makeup.teeth} onChange={(value, phase) => props.onUnitMakeup("teeth", value, phase)} />
       <Slider label="ตาใส" min={0} max={100} value={face.makeup.eyeBright} onChange={(value, phase) => props.onUnitMakeup("eyeBright", value, phase)} />
     </fieldset>
+  )
+}
+
+function FinishPanel(props: PanelsProps) {
+  const finish = props.recipe.finish ?? identityFinish()
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        {FILTERS.map((filter) => (
+          <button key={filter.id} type="button" className={chip} onClick={() => props.onFilter(filter.finish)}>
+            {filter.label}
+          </button>
+        ))}
+      </div>
+      <Slider label="เฉดสี" min={-50} max={50} value={finish.hue} onChange={(value, phase) => props.onFinish("hue", value, phase)} />
+      <Slider label="ชัดเฉพาะจุด" min={0} max={100} value={finish.clarity} onChange={(value, phase) => props.onFinish("clarity", value, phase)} />
+      <Slider label="คม" min={0} max={100} value={finish.sharpen} onChange={(value, phase) => props.onFinish("sharpen", value, phase)} />
+      <Slider label="ขอบมืด" min={0} max={100} value={finish.vignette} onChange={(value, phase) => props.onFinish("vignette", value, phase)} />
+      <Slider label="เกรน" min={0} max={100} value={finish.grain} onChange={(value, phase) => props.onFinish("grain", value, phase)} />
+      <Slider label="ขาวดำ" min={0} max={100} value={finish.mono} onChange={(value, phase) => props.onFinish("mono", value, phase)} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={chip} onClick={() => props.onId(1, 1)}>
+          1:1
+        </button>
+        <button type="button" className={chip} onClick={() => props.onId(2, 3)}>
+          2:3
+        </button>
+        <button type="button" className={chip} onClick={() => props.onId(3, 4)}>
+          3:4
+        </button>
+      </div>
+    </div>
   )
 }
 

@@ -40,9 +40,19 @@ export type Sticker = {
 
 export type TextLayer = { id: string; body: string; x: Milli; y: Milli; size: Milli; hex: string }
 
+export type Finish = {
+  hue: Milli
+  clarity: Milli
+  sharpen: Milli
+  vignette: Milli
+  grain: Milli
+  mono: Milli
+}
+
 export type Recipe = {
   faces: FaceAdjust[]
   light: { exposure: Milli; contrast: Milli; warmth: Milli; saturation: Milli }
+  finish: Finish
   backgroundBlur: Milli
   stickers: Sticker[]
   texts: TextLayer[]
@@ -98,6 +108,7 @@ export function emptyRecipe(): Recipe {
   return {
     faces: [],
     light: { exposure: 0, contrast: 0, warmth: 0, saturation: 0 },
+    finish: { hue: 0, clarity: 0, sharpen: 0, vignette: 0, grain: 0, mono: 0 },
     backgroundBlur: 0,
     stickers: [],
     texts: [],

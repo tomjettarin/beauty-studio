@@ -1,5 +1,6 @@
 import { framedSize, sourcePixel } from "./frame"
 import { paintScene } from "./overlay"
+import { applyFinish, identityFinish } from "./finish"
 import { gradePixel } from "./grade"
 import { applyMakeupPixel } from "./makeup"
 import { blushMask, featherRegion, linerMask, rasterPolygon, ring, skinMask } from "./mask"
@@ -101,7 +102,8 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe): I
     out[i * 4 + 2] = Math.round(color.b * 255)
     out[i * 4 + 3] = alpha[i]
   }
-  return paintScene({ width: size.width, height: size.height, rgba: out }, faces, recipe)
+  const finished = applyFinish({ width: size.width, height: size.height, rgba: out }, recipe.finish ?? identityFinish())
+  return paintScene(finished, faces, recipe)
 }
 
 export function frameImage(source: Image, recipe: Recipe): Image {

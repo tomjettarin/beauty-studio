@@ -1,3 +1,4 @@
+import { identityFinish } from "./finish"
 import { PREVIEW_STRIDE } from "./preview"
 import type { Preset } from "./recipe"
 import { acceptMime } from "./ingest"
@@ -30,6 +31,7 @@ export function framedOriginal(recipe: Recipe): Recipe {
     ...recipe,
     faces: recipe.faces.map(() => identityFaceAdjust()),
     light: { exposure: 0, contrast: 0, warmth: 0, saturation: 0 },
+    finish: identityFinish(),
     backgroundBlur: 0,
     stickers: [],
     texts: [],

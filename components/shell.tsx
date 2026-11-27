@@ -6,6 +6,8 @@ import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/compo
 import { createDetector, createSegmenter, listedFaces } from "../lib/detect"
 import { drawPreview } from "../lib/gl"
 import { fitLongEdge } from "../lib/ingest"
+import { idCrop, identityFinish } from "../lib/finish"
+import { framedSize } from "../lib/frame"
 import { fadePoints, livePreviewSize, scaleAdjust, smoothPoints } from "../lib/live"
 import { applyLook, type LookId } from "../lib/looks"
 import { clipStickers, clipTexts } from "../lib/overlay"
@@ -401,6 +403,16 @@ export function Shell() {
               <button type="button" className={action} onClick={() => void onExport("image/jpeg")}>
                 ส่งออก JPEG
               </button>
+              <button
+                type="button"
+                className={action}
+                onClick={() => {
+                  void onExport("image/png")
+                  void onExport("image/jpeg")
+                }}
+              >
+                ส่งออกทั้งคู่
+              </button>
             </>
           ) : null}
         </div>
@@ -497,6 +509,16 @@ export function Shell() {
             onUnitMakeup={(key, value, phase) => editFace((face) => ({ ...face, makeup: { ...face.makeup, [key]: value } }), phase)}
             onLight={(key, value, phase) => slide({ ...draftRef.current, light: { ...draftRef.current.light, [key]: value } }, phase)}
             onBlur={(value, phase) => slide({ ...draftRef.current, backgroundBlur: value }, phase)}
+            onFinish={(key, value, phase) =>
+              slide({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), [key]: value } }, phase)
+            }
+            onFilter={(finish) => push({ ...draftRef.current, finish })}
+            onId={(ratioW, ratioH) => {
+              const photo = loadedRef.current
+              if (!photo) return
+              const size = framedSize(photo.original.width, photo.original.height, { ...draftRef.current.frame, crop: null })
+              void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop: idCrop(size.width, size.height, ratioW, ratioH) } })
+            }}
             onTurn={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, turns: nextTurn(draftRef.current.frame.turns) } })}
             onFlip={() => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, flipX: !draftRef.current.frame.flipX } })}
             onCrop={(crop) => void reframe({ ...draftRef.current, frame: { ...draftRef.current.frame, crop } })}
@@ -519,9 +541,10 @@ export function Shell() {
             onApplyPreset={(preset) => {
               const applied = applyStoredPreset(loaded?.faces.length ?? 0, preset.recipe)
               if (applied.notice) setNotice(applied.notice)
-              const frameChanged = JSON.stringify(applied.recipe.frame) !== JSON.stringify(draftRef.current.frame)
-              if (frameChanged) void reframe(applied.recipe)
-              else push(applied.recipe)
+              const recipe = { ...applied.recipe, finish: applied.recipe.finish ?? identityFinish() }
+              const frameChanged = JSON.stringify(recipe.frame) !== JSON.stringify(draftRef.current.frame)
+              if (frameChanged) void reframe(recipe)
+              else push(recipe)
             }}
           />
         ) : null}
