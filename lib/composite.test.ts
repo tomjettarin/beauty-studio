@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { renderCpu } from "./composite"
 import { fillFacesIfEmpty } from "./recipe"
-import { emptyRecipe, identityFaceAdjust } from "./types"
+import { emptyRecipe } from "./types"
 import { OUTER_LIP } from "./topology"
 
 test("an identity recipe returns every source pixel", () => {

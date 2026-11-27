@@ -1,6 +1,5 @@
 import {
   FACE_OVAL,
-  INNER_LIP,
   LEFT_BROW,
   LEFT_EYE,
   NOSE_LEFT,
@@ -23,7 +22,7 @@ export function rasterPolygon(width: number, height: number, polygon: Point[]): 
   return mask
 }
 
-export function skinMask(width: number, height: number, points: Point[], _interocularPx: number): Uint8Array {
+export function skinMask(width: number, height: number, points: Point[], interocularPx: number): Uint8Array {
   const mask = rasterPolygon(width, height, ring(points, FACE_OVAL))
   for (const indices of [LEFT_EYE, RIGHT_EYE, OUTER_LIP, LEFT_BROW, RIGHT_BROW]) {
     subtract(mask, rasterPolygon(width, height, ring(points, indices)))
@@ -33,7 +32,8 @@ export function skinMask(width: number, height: number, points: Point[], _intero
     subtract(mask, rasterCircle(width, height, points[NOSE_LEFT], nostrils))
     subtract(mask, rasterCircle(width, height, points[NOSE_RIGHT], nostrils))
   }
-  return mask
+  const scaled = Number.isFinite(interocularPx) ? interocularPx * 0.02 : 0
+  return feather(mask, width, height, Math.max(1, scaled))
 }
 
 export function feather(mask: Uint8Array, width: number, height: number, sigmaPx: number): Uint8Array {

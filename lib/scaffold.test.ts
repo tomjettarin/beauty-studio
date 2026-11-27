@@ -9,7 +9,7 @@ test("verify runs typecheck, lint, test, and build", () => {
   }
   assert.equal(pkg.name, "beauty-studio")
   assert.equal(pkg.scripts.typecheck, "tsc --noEmit")
-  assert.equal(pkg.scripts.lint, "eslint")
+  assert.equal(pkg.scripts.lint, "eslint --max-warnings=0")
   assert.match(pkg.scripts.test, /^tsx --test /)
   assert.match(pkg.scripts.test, /lib\/scaffold\.test\.ts/)
   assert.equal(pkg.scripts.build, "NEXT_TELEMETRY_DISABLED=1 next build")

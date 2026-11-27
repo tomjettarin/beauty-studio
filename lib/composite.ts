@@ -10,6 +10,7 @@ import {
   OUTER_LIP,
   RIGHT_BROW,
   RIGHT_EYE,
+  interocular,
   type Point,
 } from "./topology"
 import { identityFaceAdjust, type FaceAdjust, type Recipe } from "./types"
@@ -119,7 +120,7 @@ function frameImage(source: Image, recipe: Recipe): Image {
 function buildMasks(width: number, height: number, points: Point[]): MaskSet {
   const eye = union(width, height, [rasterPolygon(width, height, ring(points, LEFT_EYE)), rasterPolygon(width, height, ring(points, RIGHT_EYE))])
   return {
-    skin: skinMask(width, height, points, 1),
+    skin: skinMask(width, height, points, interocular(points)),
     lip: rasterPolygon(width, height, ring(points, OUTER_LIP)),
     blush: new Uint8Array(width * height),
     shadow: eye,
