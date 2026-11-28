@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { adjustableFaces, listedFaces, loadCheckedAsset } from "./detect"
-import { FACE_DETECTOR_BYTES, FACE_DETECTOR_URL, FACE_LANDMARKER_BYTES, FACE_LANDMARKER_URL, HAIR_SEGMENTER_BYTES, HAIR_SEGMENTER_URL, SELFIE_SEGMENTER_BYTES, SELFIE_SEGMENTER_URL } from "./models"
+import { FACE_DETECTOR_BYTES, FACE_DETECTOR_URL, FACE_LANDMARKER_BYTES, FACE_LANDMARKER_URL, HAIR_SEGMENTER_BYTES, HAIR_SEGMENTER_URL, SELFIE_SEGMENTER_BYTES, SELFIE_SEGMENTER_URL, SKIN_SEGMENTER_BYTES, SKIN_SEGMENTER_URL } from "./models"
 
 test("a low score face is listed but not adjustable", () => {
   const raw = [
@@ -19,10 +19,12 @@ test("vendored models and wasm match the recorded sizes and stay on this origin"
   assert.equal(SELFIE_SEGMENTER_URL, "/models/selfie_segmenter.tflite")
   assert.equal(HAIR_SEGMENTER_URL, "/models/hair_segmenter.tflite")
   assert.equal(FACE_DETECTOR_URL, "/models/blaze_face_full_range.tflite")
+  assert.equal(SKIN_SEGMENTER_URL, "/models/selfie_multiclass.tflite")
   assert.equal(readFileSync(new URL("../public/models/face_landmarker.task", import.meta.url)).length, FACE_LANDMARKER_BYTES)
   assert.equal(readFileSync(new URL("../public/models/selfie_segmenter.tflite", import.meta.url)).length, SELFIE_SEGMENTER_BYTES)
   assert.equal(readFileSync(new URL("../public/models/hair_segmenter.tflite", import.meta.url)).length, HAIR_SEGMENTER_BYTES)
   assert.equal(readFileSync(new URL("../public/models/blaze_face_full_range.tflite", import.meta.url)).length, FACE_DETECTOR_BYTES)
+  assert.equal(readFileSync(new URL("../public/models/selfie_multiclass.tflite", import.meta.url)).length, SKIN_SEGMENTER_BYTES)
   assert.ok(readFileSync(new URL("../public/mediapipe/vision_wasm_internal.wasm", import.meta.url)).length > 0)
   const source = readFileSync(new URL("./detect.ts", import.meta.url), "utf8")
   assert.match(source, /loadCheckedAsset/)

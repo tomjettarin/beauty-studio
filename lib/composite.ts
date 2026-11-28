@@ -2,7 +2,9 @@ import { paintBorder } from "./border"
 import { framedSize, sourcePixel } from "./frame"
 import { healImage } from "./heal"
 import { paintScene } from "./overlay"
+import { applyFilter, filterById } from "./filters"
 import { applyFinish, identityFinish } from "./finish"
+import { skinToneMask, whitenAt, whitenPixel } from "./whiten"
 import { gradePixel } from "./grade"
 import { applyMakeupPixel } from "./makeup"
 import { blushMask, featherRegion, linerMask, rasterPolygon, ring, skinMask } from "./mask"
@@ -43,7 +45,7 @@ type MaskSet = {
   liner: Uint8Array
 }
 
-export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null): Image {
+export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null, skinClasses: Uint8Array | null = null): Image {
   const size = framedSize(source.width, source.height, recipe.frame)
   const framed = recolorHair(frameImage(source, recipe), hair, recipe.hair?.hex ?? "#000000", recipe.hair?.amount ?? 0)
   const coverage = faces.map((face) => coverageWeight(size.width, size.height, face.points, face.person))
@@ -78,6 +80,13 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, ha
   const blur = boxBlur(warped, size.width, size.height)
   const low = boxBlur(blur, size.width, size.height)
   const masks = faces.map((face) => (face.score < 0.5 ? null : buildMasks(size.width, size.height, face.points)))
+  const body = bodySkin(size.width, size.height, warped, alpha, faces, recipe, hair, skinClasses)
+  const whiten = body
+    ? faces.map((face, index) => ({
+        points: face.points,
+        amount: (recipe.faces[index] ?? face.adjust ?? identityFaceAdjust()).skin.whiten ?? 0,
+      }))
+    : null
   const out = new Uint8ClampedArray(size.width * size.height * 4)
   for (let i = 0; i < size.width * size.height; i++) {
     const src = rgbAt(warped, i)
@@ -107,6 +116,10 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, ha
         high,
       )
     })
+    if (body && whiten) {
+      const amount = whitenAt(i % size.width, (i / size.width) | 0, whiten)
+      if (amount > 0) color = whitenPixel(color, high, amount, body[i] ?? 0)
+    }
     color = gradePixel(color, recipe.light)
     out[i * 4] = Math.round(color.r * 255)
     out[i * 4 + 1] = Math.round(color.g * 255)
@@ -114,12 +127,13 @@ export function renderCpu(source: Image, faces: RenderFace[], recipe: Recipe, ha
     out[i * 4 + 3] = alpha[i]
   }
   const finished = applyFinish({ width: size.width, height: size.height, rgba: out }, recipe.finish ?? identityFinish())
-  const healed = healImage(finished, recipe.spots ?? [])
+  const filtered = recipe.filter?.id ? applyFilter(finished, recipe.filter.id, recipe.filter.amount ?? 80, body) : finished
+  const healed = healImage(filtered, recipe.spots ?? [])
   const scene = paintScene(healed, faces, recipe)
   return paintBorder(scene, recipe.border ?? null)
 }
 
-export function renderExport(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null): Image {
+export function renderExport(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null, skinClasses: Uint8Array | null = null): Image {
   const framed = frameImage(source, recipe)
   const offset = frameOffset(source.width, source.height, recipe.frame)
   const shifted = faces.map((face) => ({
@@ -128,7 +142,13 @@ export function renderExport(source: Image, faces: RenderFace[], recipe: Recipe,
     person: cropRaster(face.person, source.width, source.height, framed.width, framed.height, offset),
   }))
   const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
-  return renderCpu(framed, shifted, baked, cropRaster(hair, source.width, source.height, framed.width, framed.height, offset))
+  return renderCpu(
+    framed,
+    shifted,
+    baked,
+    cropRaster(hair, source.width, source.height, framed.width, framed.height, offset),
+    cropRaster(skinClasses, source.width, source.height, framed.width, framed.height, offset),
+  )
 }
 
 export function renderPreview(source: Image, faces: RenderFace[], recipe: Recipe, hair: Uint8Array | null = null): Image {
@@ -260,6 +280,36 @@ function boxBlur(src: Float32Array, width: number, height: number): Float32Array
     }
   }
   return out
+}
+
+function bodySkin(
+  width: number,
+  height: number,
+  warped: Float32Array,
+  alpha: Uint8Array,
+  faces: RenderFace[],
+  recipe: Recipe,
+  hair: Uint8Array | null,
+  skinClasses: Uint8Array | null,
+): Uint8Array | null {
+  const wants = faces.some((face, index) => ((recipe.faces[index] ?? face.adjust ?? identityFaceAdjust()).skin.whiten ?? 0) > 0)
+  const protect = Boolean(recipe.filter?.id && filterById(recipe.filter.id)?.protectSkin)
+  if (!wants && !protect) return null
+  const rgba = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0; i < width * height; i++) {
+    const color = rgbAt(warped, i)
+    rgba[i * 4] = Math.round(Math.min(1, Math.max(0, color.r)) * 255)
+    rgba[i * 4 + 1] = Math.round(Math.min(1, Math.max(0, color.g)) * 255)
+    rgba[i * 4 + 2] = Math.round(Math.min(1, Math.max(0, color.b)) * 255)
+    rgba[i * 4 + 3] = alpha[i] ?? 255
+  }
+  const mask = new Uint8Array(width * height)
+  for (const face of faces) {
+    if (face.score < 0.5 || face.points.length < 468) continue
+    const part = skinToneMask(width, height, rgba, face.points, face.person, hair, skinClasses)
+    for (let i = 0; i < mask.length; i++) if ((part[i] ?? 0) > mask[i]) mask[i] = part[i] ?? 0
+  }
+  return mask
 }
 
 function rgbAt(data: Float32Array, index: number): Rgb {

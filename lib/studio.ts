@@ -40,6 +40,7 @@ export function framedOriginal(recipe: Recipe): Recipe {
     hair: null,
     stickers: [],
     texts: [],
+    filter: null,
   }
 }
 

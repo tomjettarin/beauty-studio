@@ -28,6 +28,10 @@ Noto Sans Thai, Noto Serif Thai, Sarabun, Kanit, Prompt, and Mitr are loaded thr
 
 `libheif-js` 1.19.8 (https://github.com/catdad-experiments/libheif-js, LGPL-3.0) wraps libheif (https://github.com/strukturag/libheif, LGPL-3.0) and libde265 (https://github.com/strukturag/libde265, LGPL-3.0). The glue script and the wasm are copied to `public/heif/libheif.js` and `public/heif/libheif.wasm` (1,034,305 bytes) and are fetched only after `createImageBitmap` fails, so a browser that already decodes HEIC never loads them. They are not imported into the app bundle. A HEIC with several images uses the primary image. HEIF `irot`/`imir` boxes are left to libheif; an EXIF orientation with no transform box is applied in `lib/heic.ts`. Photos stay on this machine.
 
+The multiclass selfie segmenter (`public/models/selfie_multiclass.tflite`, 16,371,837 bytes) is Google's float32 Selfie Multiclass model, Apache-2.0, published at `SKIN_SEGMENTER_SOURCE` in `lib/models.ts`. Its category mask is background, hair, body-skin, face-skin, clothes, then others. Whitening uses body-skin and face-skin only, and falls back to a face-color mask when the model is missing. `lib/detect.test.ts` asserts that byte length.
+
+The photo filters in `public/luts/` are cube files, not copied from a commercial camera app. Twenty-eight cubes are from the DAEDAL packs-v1 release (https://github.com/luciansofronie/daedal-downloads/releases/tag/packs-v1). The license file inside each pack says CC0-1.0 Universal and that the files were generated procedurally. Five cubes are from slay (https://github.com/slaycamera/luts), CC-BY-4.0, credit “slay”. The original filenames, licenses, and sources are listed in `lib/filter-assets.ts`. The other filters are original grades in `lib/filters.ts`. Nothing in this set is scraped from Meitu.
+
 The sticker drawings in `lib/sticker-art.ts` are original to this app.
 
 `@napi-rs/canvas` is MIT and is used to encode PNG and JPEG when this process has no `OffscreenCanvas`. The browser path uses `OffscreenCanvas` and does not load that package. The package embeds Google Skia, published by the Skia project under the BSD-3-Clause license.

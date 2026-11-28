@@ -8,7 +8,7 @@ function paint(face: FaceAdjust, look: LookId): FaceAdjust {
   if (look === "natural") {
     return {
       ...face,
-      skin: { smooth: 46, texture: 68, even: 34 },
+      skin: { smooth: 46, texture: 68, even: 34, whiten: 16 },
       shape: { ...face.shape, eye: 14 },
       makeup: {
         ...face.makeup,
@@ -21,7 +21,7 @@ function paint(face: FaceAdjust, look: LookId): FaceAdjust {
   if (look === "studio") {
     return {
       ...face,
-      skin: { smooth: 72, texture: 48, even: 52 },
+      skin: { smooth: 72, texture: 48, even: 52, whiten: 28 },
       shape: { ...face.shape, eye: 24, jaw: 20, cheek: 14 },
       makeup: {
         ...face.makeup,
@@ -34,7 +34,7 @@ function paint(face: FaceAdjust, look: LookId): FaceAdjust {
   }
   return {
     ...face,
-    skin: { smooth: 90, texture: 32, even: 68 },
+    skin: { smooth: 90, texture: 32, even: 68, whiten: 0 },
     shape: { ...face.shape, eye: 38, jaw: 32, cheek: 26 },
     makeup: {
       ...face.makeup,

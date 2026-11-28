@@ -21,7 +21,7 @@ export function parseCube(text: string): Lut | null {
   const header = lines.find((line) => line.startsWith("LUT_3D_SIZE"))
   if (!header) return null
   const size = Number(header.split(/\s+/)[1])
-  if (!Number.isInteger(size) || size < 2 || size > 17) return null
+  if (!Number.isInteger(size) || size < 2 || size > 64) return null
   const rows = lines.filter((line) => /^\d/.test(line) || line.startsWith("-"))
   if (rows.length < size * size * size) return null
   const data = new Float32Array(size * size * size * 3)
@@ -37,39 +37,52 @@ export function parseCube(text: string): Lut | null {
 
 export function applyLut(image: Bitmap, lut: Lut): Bitmap {
   const rgba = new Uint8ClampedArray(image.rgba)
-  const max = lut.size - 1
-  for (let i = 0; i < image.width * image.height; i++) {
+  const size = lut.size
+  const max = size - 1
+  const plane = size * size
+  const data = lut.data
+  const count = image.width * image.height
+  for (let i = 0; i < count; i++) {
     const at = i * 4
     const r = (rgba[at] / 255) * max
     const g = (rgba[at + 1] / 255) * max
     const b = (rgba[at + 2] / 255) * max
-    const r0 = Math.min(max - 1, Math.floor(r))
-    const g0 = Math.min(max - 1, Math.floor(g))
-    const b0 = Math.min(max - 1, Math.floor(b))
+    const r0 = r >= max ? max - 1 : r | 0
+    const g0 = g >= max ? max - 1 : g | 0
+    const b0 = b >= max ? max - 1 : b | 0
     const tr = r - r0
     const tg = g - g0
     const tb = b - b0
-    const sample = (rr: number, gg: number, bb: number) => {
-      const index = (bb * lut.size * lut.size + gg * lut.size + rr) * 3
-      return [lut.data[index], lut.data[index + 1], lut.data[index + 2]]
-    }
+    const ir = 1 - tr
+    const ig = 1 - tg
+    const ib = 1 - tb
     let red = 0
     let green = 0
     let blue = 0
-    for (const [br, wr] of [[0, 1 - tr], [1, tr]] as const) {
-      for (const [bg, wg] of [[0, 1 - tg], [1, tg]] as const) {
-        for (const [bb, wb] of [[0, 1 - tb], [1, tb]] as const) {
-          const color = sample(r0 + br, g0 + bg, b0 + bb)
-          const weight = wr * wg * wb
-          red += color[0] * weight
-          green += color[1] * weight
-          blue += color[2] * weight
-        }
-      }
+    const corners = [
+      [b0, ib],
+      [b0 + 1, tb],
+    ]
+    for (let corner = 0; corner < 2; corner++) {
+      const bb = corners[corner][0]
+      const wb = corners[corner][1]
+      const bBase = bb * plane
+      const gBase = bBase + g0 * size
+      const i00 = (gBase + r0) * 3
+      const i10 = i00 + 3
+      const i01 = (gBase + size + r0) * 3
+      const i11 = i01 + 3
+      const w00 = ir * ig * wb
+      const w10 = tr * ig * wb
+      const w01 = ir * tg * wb
+      const w11 = tr * tg * wb
+      red += data[i00] * w00 + data[i10] * w10 + data[i01] * w01 + data[i11] * w11
+      green += data[i00 + 1] * w00 + data[i10 + 1] * w10 + data[i01 + 1] * w01 + data[i11 + 1] * w11
+      blue += data[i00 + 2] * w00 + data[i10 + 2] * w10 + data[i01 + 2] * w01 + data[i11 + 2] * w11
     }
-    rgba[at] = Math.round(Math.min(1, Math.max(0, red)) * 255)
-    rgba[at + 1] = Math.round(Math.min(1, Math.max(0, green)) * 255)
-    rgba[at + 2] = Math.round(Math.min(1, Math.max(0, blue)) * 255)
+    rgba[at] = red <= 0 ? 0 : red >= 1 ? 255 : Math.round(red * 255)
+    rgba[at + 1] = green <= 0 ? 0 : green >= 1 ? 255 : Math.round(green * 255)
+    rgba[at + 2] = blue <= 0 ? 0 : blue >= 1 ? 255 : Math.round(blue * 255)
   }
   return { width: image.width, height: image.height, rgba }
 }

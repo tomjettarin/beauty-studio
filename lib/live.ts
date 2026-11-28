@@ -26,6 +26,7 @@ export function scaleAdjust(adjust: FaceAdjust, fade: number): FaceAdjust {
       smooth: mix(adjust.skin.smooth, identity.skin.smooth),
       texture: mix(adjust.skin.texture, identity.skin.texture),
       even: mix(adjust.skin.even, identity.skin.even),
+      whiten: mix(adjust.skin.whiten ?? 0, identity.skin.whiten),
     },
     shape: {
       jaw: mix(adjust.shape.jaw, 0),

@@ -14,4 +14,8 @@ export const FACE_DETECTOR_SOURCE =
   "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite"
 export const FACE_DETECTOR_URL = "/models/blaze_face_full_range.tflite"
 export const FACE_DETECTOR_BYTES = 1083786
+export const SKIN_SEGMENTER_SOURCE =
+  "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite"
+export const SKIN_SEGMENTER_URL = "/models/selfie_multiclass.tflite"
+export const SKIN_SEGMENTER_BYTES = 16371837
 export const VISION_WASM_URL = "/mediapipe"

@@ -5,7 +5,7 @@ export type AnchorName = "forehead" | "leftCheek" | "rightCheek" | "nose" | "chi
 export type Crop = { x: number; y: number; w: number; h: number }
 
 export type FaceAdjust = {
-  skin: { smooth: Milli; texture: Milli; even: Milli }
+  skin: { smooth: Milli; texture: Milli; even: Milli; whiten: Milli }
   shape: {
     jaw: Milli
     cheek: Milli
@@ -150,6 +150,7 @@ export type Recipe = {
   stickers: Sticker[]
   texts: TextLayer[]
   frame: { turns: 0 | 1 | 2 | 3; flipX: boolean; crop: Crop | null }
+  filter?: { id: string; amount: Milli } | null
 }
 
 export const STUDIO_LIMITS = {
@@ -183,7 +184,7 @@ export const SHADOW_HEX = "#8E6B86"
 
 export function identityFaceAdjust(): FaceAdjust {
   return {
-    skin: { smooth: 0, texture: 100, even: 0 },
+    skin: { smooth: 0, texture: 100, even: 0, whiten: 0 },
     shape: { jaw: 0, cheek: 0, chin: 0, forehead: 0, nose: 0, eye: 0, lip: 0 },
     makeup: {
       lip: { hex: LIP_HEX, amount: 0 },
@@ -213,6 +214,7 @@ export function emptyRecipe(): Recipe {
     stickers: [],
     texts: [],
     frame: { turns: 0, flipX: false, crop: null },
+    filter: null,
   }
 }
 
