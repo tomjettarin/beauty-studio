@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { encodeInBrowser } from "../lib/encode-browser"
 import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/composite"
-import { createDetector, createHairSegmenter, createSegmenter, listedFaces } from "../lib/detect"
+import { createBoxDetector, createDetector, createHairSegmenter, createSegmenter, listedFaces } from "../lib/detect"
+import { stillFaces } from "../lib/still-faces"
 import { hairMaskFromResult } from "../lib/hair"
 import { drawPreview } from "../lib/gl"
+import { bitmapFromFile, isHeicFile } from "../lib/heic"
 import { fitLongEdge } from "../lib/ingest"
 import { cropKeepingFace, idCrop, identityCurve, identityFinish } from "../lib/finish"
 import { parseCube } from "../lib/lut"
@@ -78,6 +80,7 @@ export function Shell() {
   const glRef = useRef<HTMLCanvasElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const detectorRef = useRef<Awaited<ReturnType<typeof createDetector>> | null>(null)
+  const faceFinderRef = useRef<Awaited<ReturnType<typeof createBoxDetector>> | null>(null)
   const segmenterRef = useRef<Awaited<ReturnType<typeof createSegmenter>> | null>(null)
   const hairRef = useRef<Awaited<ReturnType<typeof createHairSegmenter>> | null>(null)
   const loadedRef = useRef<Loaded | null>(null)
@@ -98,6 +101,7 @@ export function Shell() {
   const [comparing, setComparing] = useState(false)
   const [target, setTarget] = useState<number | "all">("all")
   const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const [tool, setTool] = useState<"pick" | "heal" | "push" | "shrink" | "expand">("pick")
   const [brushSize, setBrushSize] = useState(8)
   const [shapeTab, setShapeTab] = useState(false)
@@ -133,6 +137,12 @@ export function Shell() {
         detectorRef.current = detector
         segmenterRef.current = segmenter
         hairRef.current = hair
+        try {
+          faceFinderRef.current = await createBoxDetector("IMAGE")
+        } catch {
+          faceFinderRef.current = null
+        }
+        if (cancel) return
         setModel("ready")
         const photo = loadedRef.current
         if (photo && photo.faces.length === 0) {
@@ -256,39 +266,50 @@ export function Shell() {
     setLifted(null)
     setGhost(null)
     stopCamera()
-    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" })
-    const fitted = bitmapToImage(bitmap)
-    bitmap.close()
-    const id = crypto.randomUUID()
+    setBusy("กำลังเปิดรูป")
     try {
-      await idbStore().put(id, file)
+      const bitmap = await bitmapFromFile(file)
+      const fitted = bitmapToImage(bitmap)
+      bitmap.close()
+      const id = crypto.randomUUID()
+      try {
+        await idbStore().put(id, file)
+      } catch {
+        setNotice("เก็บไฟล์ต้นฉบับไม่สำเร็จ")
+      }
+      const recipe = emptyRecipe()
+      const framed = frameImage(fitted.image, recipe)
+      setBusy("กำลังหาหน้า")
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      const detected = await readFaces(framed)
+      const next = fillDetected(recipe, detected.faces.length)
+      const photo = { id, original: fitted.image, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
+      loadedRef.current = photo
+      setLoaded(photo)
+      push(next)
+      if (fitted.notice) setNotice(fitted.notice)
     } catch {
-      setNotice("เก็บไฟล์ต้นฉบับไม่สำเร็จ")
+      setNotice(isHeicFile(file) ? "เปิด HEIC ไม่ได้" : "เปิดรูปไม่สำเร็จ")
+    } finally {
+      setBusy(null)
     }
-    const recipe = emptyRecipe()
-    const framed = frameImage(fitted.image, recipe)
-    const detected = await readFaces(framed)
-    const next = fillDetected(recipe, detected.faces.length)
-    const photo = { id, original: fitted.image, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
-    loadedRef.current = photo
-    setLoaded(photo)
-    push(next)
-    if (fitted.notice) setNotice(fitted.notice)
   }
 
   async function readFaces(image: Image): Promise<{ faces: Detected[]; person: Uint8Array | null; hair: Uint8Array | null }> {
     const detector = detectorRef.current
     if (!detector) return { faces: [], person: null, hair: null }
     const canvas = imageToCanvas(image)
-    const found = detector.detect(canvas)
+    const finder = faceFinderRef.current
     const faces = listedFaces(
-      found.faceLandmarks.slice(0, STUDIO_LIMITS.maxFaces).map((marks) => ({
-        score: 1,
-        points: Array.from({ length: 478 }, (_, index) => ({
-          x: (marks[index]?.x ?? 0) * image.width,
-          y: (marks[index]?.y ?? 0) * image.height,
-        })),
-      })),
+      finder
+        ? stillFaces(canvas, detector, finder)
+        : detector.detect(canvas).faceLandmarks.slice(0, STUDIO_LIMITS.maxFaces).map((marks) => ({
+            score: 1,
+            points: Array.from({ length: 478 }, (_, index) => ({
+              x: (marks[index]?.x ?? 0) * image.width,
+              y: (marks[index]?.y ?? 0) * image.height,
+            })),
+          })),
     )
     let person: Uint8Array | null = null
     let hair: Uint8Array | null = null
@@ -315,14 +336,19 @@ export function Shell() {
     const current = loadedRef.current
     if (!current) return
     const token = ++generation.current
-    const framed = frameImage(current.original, next)
-    const detected = await readFaces(framed)
-    if (token !== generation.current) return
-    const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
-    loadedRef.current = photo
-    setLoaded(photo)
-    const faces = detected.faces.length === next.faces.length ? next.faces : Array.from({ length: detected.faces.length }, () => identityFaceAdjust())
-    push({ ...next, faces })
+    setBusy("กำลังหาหน้า")
+    try {
+      const framed = frameImage(current.original, next)
+      const detected = await readFaces(framed)
+      if (token !== generation.current) return
+      const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
+      loadedRef.current = photo
+      setLoaded(photo)
+      const faces = detected.faces.length === next.faces.length ? next.faces : Array.from({ length: detected.faces.length }, () => identityFaceAdjust())
+      push({ ...next, faces })
+    } finally {
+      if (token === generation.current) setBusy(null)
+    }
   }
 
   function stopCamera() {
@@ -571,12 +597,26 @@ export function Shell() {
 
   const showPhoto = loaded !== null && stream === null
   return (
-    <div className="mx-auto flex h-dvh max-w-6xl flex-col">
+    <div
+      className="mx-auto flex h-dvh max-w-6xl flex-col"
+      aria-busy={busy !== null}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault()
+        const file = event.dataTransfer.files[0]
+        if (file) void openFile(file)
+      }}
+    >
       <a href="#studio-stage" className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-2">
         ไปที่รูป
       </a>
       <header className="flex flex-wrap items-center gap-2 px-4 py-3">
         <h1 className="font-heading text-2xl text-balance text-[#1c2430]">ห้องแต่งรูป</h1>
+        {busy ? (
+          <p className="text-sm text-[#9c3d55]" role="status">
+            {busy}
+          </p>
+        ) : null}
         <div className="ml-auto flex flex-wrap gap-2">
           <button type="button" className={action} onClick={() => fileRef.current?.click()}>
             เปิดรูป

@@ -1,4 +1,6 @@
 import {
+  FACE_DETECTOR_BYTES,
+  FACE_DETECTOR_URL,
   FACE_LANDMARKER_BYTES,
   FACE_LANDMARKER_URL,
   HAIR_SEGMENTER_BYTES,
@@ -58,6 +60,20 @@ export async function createDetector(mode: "IMAGE" | "VIDEO" = "IMAGE") {
     runningMode: mode,
     numFaces: STUDIO_LIMITS.maxFaces,
     outputFacialTransformationMatrixes: true,
+    minFaceDetectionConfidence: mode === "IMAGE" ? 0.3 : 0.5,
+    minFacePresenceConfidence: mode === "IMAGE" ? 0.3 : 0.5,
+  })
+}
+
+export async function createBoxDetector(mode: "IMAGE" | "VIDEO" = "IMAGE") {
+  const vision = await import("@mediapipe/tasks-vision")
+  const files = await vision.FilesetResolver.forVisionTasks(VISION_WASM_URL)
+  const modelAssetBuffer = await loadCheckedAsset(FACE_DETECTOR_BYTES, () => fetchBytes(FACE_DETECTOR_URL))
+  return vision.FaceDetector.createFromOptions(files, {
+    baseOptions: { modelAssetBuffer },
+    runningMode: mode,
+    minDetectionConfidence: 0.3,
+    minSuppressionThreshold: 0.3,
   })
 }
 

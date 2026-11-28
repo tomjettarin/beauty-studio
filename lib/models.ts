@@ -10,4 +10,8 @@ export const HAIR_SEGMENTER_SOURCE =
   "https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/1/hair_segmenter.tflite"
 export const HAIR_SEGMENTER_URL = "/models/hair_segmenter.tflite"
 export const HAIR_SEGMENTER_BYTES = 781618
+export const FACE_DETECTOR_SOURCE =
+  "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite"
+export const FACE_DETECTOR_URL = "/models/blaze_face_full_range.tflite"
+export const FACE_DETECTOR_BYTES = 1083786
 export const VISION_WASM_URL = "/mediapipe"

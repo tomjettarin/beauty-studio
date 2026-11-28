@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "public/mediapipe/**",
+    // Vendored libheif glue and wasm. The page fetches them as separate files.
+    "public/heif/**",
   ]),
 ]);
 

@@ -1,5 +1,5 @@
 export function acceptMime(mime: string): { ok: true } | { ok: false; message: string } {
-  if (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp") return { ok: true }
+  if (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp" || mime === "image/heic" || mime === "image/heif") return { ok: true }
   return { ok: false, message: "บันทึกเป็น JPEG หรือ PNG ก่อน" }
 }
 
@@ -33,7 +33,28 @@ function orientationInApp1(app1: Uint8Array): number | null {
   if (app1.length < 16) return null
   const exif = app1[0] === 0x45 && app1[1] === 0x78 && app1[2] === 0x69 && app1[3] === 0x66 && app1[4] === 0 && app1[5] === 0
   if (!exif) return null
-  const tiff = app1.subarray(6)
+  return orientationFromTiff(app1.subarray(6))
+}
+
+export function readEmbeddedOrientation(bytes: Uint8Array): number {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return readExifOrientation(bytes)
+  const marker = [0x45, 0x78, 0x69, 0x66, 0, 0]
+  for (let i = 0; i + marker.length + 8 < bytes.length; i++) {
+    let match = true
+    for (let k = 0; k < marker.length; k++) {
+      if (bytes[i + k] !== marker[k]) {
+        match = false
+        break
+      }
+    }
+    if (!match) continue
+    const value = orientationFromTiff(bytes.subarray(i + marker.length))
+    if (value !== null) return value
+  }
+  return 1
+}
+
+export function orientationFromTiff(tiff: Uint8Array): number | null {
   const little = tiff[0] === 0x49 && tiff[1] === 0x49
   const big = tiff[0] === 0x4d && tiff[1] === 0x4d
   if (!little && !big) return null

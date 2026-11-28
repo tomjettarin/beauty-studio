@@ -26,17 +26,13 @@ test("a click inside the face oval selects that face and a click outside selects
   assert.equal(pickedFace([{ points }], 2, 2), "all")
 })
 
-test("heic is refused with the spec sentence and jpeg is accepted", () => {
-  assert.deepEqual(fileDecision({ type: "image/heic", name: "a.heic" }), {
-    ok: false,
-    message: "บันทึกเป็น JPEG หรือ PNG ก่อน",
-  })
-  assert.deepEqual(fileDecision({ type: "", name: "a.HEIC" }), {
-    ok: false,
-    message: "บันทึกเป็น JPEG หรือ PNG ก่อน",
-  })
+test("heic is accepted and a raw file is still refused", () => {
+  assert.deepEqual(fileDecision({ type: "image/heic", name: "a.heic" }), { ok: true })
+  assert.deepEqual(fileDecision({ type: "", name: "a.HEIC" }), { ok: true })
+  assert.deepEqual(fileDecision({ type: "", name: "a.heif" }), { ok: true })
   assert.deepEqual(fileDecision({ type: "image/jpeg", name: "a.jpg" }), { ok: true })
   assert.deepEqual(fileDecision({ type: "image/webp", name: "a.webp" }), { ok: true })
+  assert.deepEqual(fileDecision({ type: "", name: "a.CR2" }), { ok: false, message: "บันทึกเป็น JPEG หรือ PNG ก่อน" })
 })
 
 test("compare keeps the frame and clears retouch", () => {
@@ -98,6 +94,10 @@ test("the studio page offers the spec actions and no outbound app link", () => {
   assert.doesNotMatch(composite, /data-brush-cursor/)
   assert.ok(source.indexOf("await createSegmenter()") < source.indexOf("await createHairSegmenter()"))
   assert.doesNotMatch(source, /Promise\.all\([\s\S]{0,200}createHairSegmenter/)
+  assert.match(source, /กำลังเปิดรูป/)
+  assert.match(source, /กำลังหาหน้า/)
+  assert.match(source, /onDrop/)
+  assert.match(openFile, /bitmapFromFile/)
   assert.match(source, /เปิดรูป/)
   assert.match(source, /เปิดกล้อง/)
   assert.match(source, /เลิกทำ/)

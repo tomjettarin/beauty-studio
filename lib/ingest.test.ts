@@ -2,9 +2,11 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { acceptMime, fitLongEdge, orientationSwapsAxes, readExifOrientation } from "./ingest"
 
-test("heic is refused and jpeg is accepted", () => {
-  assert.deepEqual(acceptMime("image/heic"), { ok: false, message: "บันทึกเป็น JPEG หรือ PNG ก่อน" })
+test("heic is accepted and a tiff is refused", () => {
+  assert.deepEqual(acceptMime("image/heic"), { ok: true })
+  assert.deepEqual(acceptMime("image/heif"), { ok: true })
   assert.deepEqual(acceptMime("image/jpeg"), { ok: true })
+  assert.deepEqual(acceptMime("image/tiff"), { ok: false, message: "บันทึกเป็น JPEG หรือ PNG ก่อน" })
 })
 
 test("orientations 5 through 8 swap axes", () => {

@@ -10,9 +10,7 @@ export const PRESET_KEY = "studio-presets-v1"
 
 export function fileDecision(file: { type: string; name: string }): { ok: true } | { ok: false; message: string } {
   const name = file.name.toLowerCase()
-  if (name.endsWith(".heic") || name.endsWith(".heif") || file.type === "image/heic" || file.type === "image/heif") {
-    return { ok: false, message: "บันทึกเป็น JPEG หรือ PNG ก่อน" }
-  }
+  if (name.endsWith(".heic") || name.endsWith(".heif") || file.type === "image/heic" || file.type === "image/heif") return { ok: true }
   return acceptMime(file.type)
 }
 
