@@ -5,7 +5,10 @@ import { FACE_OVAL, LEFT_BROW, LEFT_EYE, NOSE_TIP, OUTER_LIP, RIGHT_BROW, RIGHT_
 export const SKIN_CLASS_BODY = 2
 export const SKIN_CLASS_FACE = 3
 
-export function whitenPixel(src: Rgb, high: Rgb, amount: number, mask: number): Rgb {
+export const WHITEN_LIFT = 0.34
+export const WHITEN_CHROMA_MIX = 0.72
+
+export function whitenPixel(src: Rgb, high: Rgb, amount: number, mask: number, target?: Rgb | null): Rgb {
   if (amount <= 0 || mask <= 0) return src
   const cover = Math.min(1, mask / 255)
   const strength = Math.min(1, amount / 100)
@@ -13,19 +16,28 @@ export function whitenPixel(src: Rgb, high: Rgb, amount: number, mask: number): 
   const y = luma(low)
   let bell = 4 * y * (1 - y)
   if (y > 0.72) bell *= Math.max(0, 1 - (y - 0.72) / 0.28)
-  const lift = strength * 0.28 * bell
+  const lift = strength * WHITEN_LIFT * bell
   let r = low.r + lift
-  let g = low.g + lift * 0.9
-  let b = low.b + lift * 1.06
-  const yellow = ((r + g) * 0.5 - b) * strength * 0.4
-  g -= yellow * 0.7
-  b += yellow * 0.5
-  r += yellow * 0.18
-  const y2 = luma({ r, g, b })
-  const keep = 1 - strength * 0.1
-  r = y2 + (r - y2) * keep
-  g = y2 + (g - y2) * keep
-  b = y2 + (b - y2) * keep
+  let g = low.g + lift
+  let b = low.b + lift
+  if (target) {
+    const mixed = luma({ r, g, b })
+    const tone = luma(target)
+    const blend = strength * WHITEN_CHROMA_MIX
+    r = mixed + (r - mixed) * (1 - blend) + (target.r - tone) * blend
+    g = mixed + (g - mixed) * (1 - blend) + (target.g - tone) * blend
+    b = mixed + (b - mixed) * (1 - blend) + (target.b - tone) * blend
+  } else {
+    const yellow = ((r + g) * 0.5 - b) * strength * 0.4
+    g -= yellow * 0.7
+    b += yellow * 0.5
+    r += yellow * 0.18
+    const y2 = luma({ r, g, b })
+    const keep = 1 - strength * 0.1
+    r = y2 + (r - y2) * keep
+    g = y2 + (g - y2) * keep
+    b = y2 + (b - y2) * keep
+  }
   r = knee(r, low.r)
   g = knee(g, low.g)
   b = knee(b, low.b)

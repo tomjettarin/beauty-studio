@@ -23,8 +23,9 @@ const RIGHT_EYE_INNER = 362
 export function rasterPolygon(width: number, height: number, polygon: Point[]): Uint8Array {
   const mask = new Uint8Array(width * height)
   if (polygon.length < 3) return mask
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
+  const box = bounds(polygon, width, height)
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
       if (inside(x + 0.5, y + 0.5, polygon)) mask[y * width + x] = 255
     }
   }
@@ -81,28 +82,46 @@ export function feather(mask: Uint8Array, width: number, height: number, sigmaPx
   if (sigmaPx < 0.5) return mask.slice()
   const radius = Math.max(1, Math.ceil(sigmaPx * 3))
   const kernel = gaussianKernel(sigmaPx, radius)
+  let x0 = width
+  let y0 = height
+  let x1 = -1
+  let y1 = -1
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue
+    const x = i % width
+    const y = (i / width) | 0
+    if (x < x0) x0 = x
+    if (y < y0) y0 = y
+    if (x > x1) x1 = x
+    if (y > y1) y1 = y
+  }
+  const out = new Uint8Array(mask.length)
+  if (x1 < 0) return out
+  x0 = Math.max(0, x0 - radius)
+  y0 = Math.max(0, y0 - radius)
+  x1 = Math.min(width - 1, x1 + radius)
+  y1 = Math.min(height - 1, y1 + radius)
   const horizontal = new Float32Array(mask.length)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
       let sum = 0
       let weight = 0
       for (let k = -radius; k <= radius; k++) {
         const sx = Math.min(width - 1, Math.max(0, x + k))
-        const w = kernel[k + radius]
-        sum += mask[y * width + sx] * w
+        const w = kernel[k + radius] ?? 0
+        sum += (mask[y * width + sx] ?? 0) * w
         weight += w
       }
-      horizontal[y * width + x] = sum / weight
+      horizontal[y * width + x] = weight === 0 ? 0 : sum / weight
     }
   }
-  const out = new Uint8Array(mask.length)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
       let sum = 0
       let weight = 0
       for (let k = -radius; k <= radius; k++) {
         const sy = Math.min(height - 1, Math.max(0, y + k))
-        const w = kernel[k + radius]
+        const w = kernel[k + radius] ?? 0
         sum += horizontal[sy * width + x] * w
         weight += w
       }
@@ -122,12 +141,33 @@ function subtract(target: Uint8Array, cut: Uint8Array) {
 
 function rasterCircle(width: number, height: number, center: Point, radius: number): Uint8Array {
   const mask = new Uint8Array(width * height)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
+  if (radius <= 0) return mask
+  const box = bounds([{ x: center.x - radius, y: center.y - radius }, { x: center.x + radius, y: center.y + radius }], width, height)
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
       if (Math.hypot(x + 0.5 - center.x, y + 0.5 - center.y) <= radius) mask[y * width + x] = 255
     }
   }
   return mask
+}
+
+function bounds(points: Point[], width: number, height: number): { x0: number; y0: number; x1: number; y1: number } {
+  let x0 = width
+  let y0 = height
+  let x1 = 0
+  let y1 = 0
+  for (const point of points) {
+    x0 = Math.min(x0, Math.floor(point.x))
+    y0 = Math.min(y0, Math.floor(point.y))
+    x1 = Math.max(x1, Math.ceil(point.x))
+    y1 = Math.max(y1, Math.ceil(point.y))
+  }
+  return {
+    x0: Math.max(0, Math.min(width - 1, x0)),
+    y0: Math.max(0, Math.min(height - 1, y0)),
+    x1: Math.max(0, Math.min(width - 1, x1)),
+    y1: Math.max(0, Math.min(height - 1, y1)),
+  }
 }
 
 function inside(x: number, y: number, polygon: Point[]): boolean {

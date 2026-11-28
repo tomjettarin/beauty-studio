@@ -693,20 +693,22 @@ function Slider({
   onChange: (value: number, phase: SliderPhase) => void
 }) {
   const [hot, setHot] = useState(false)
+  const [live, setLive] = useState<number | null>(null)
+  const shown = live ?? value
   const span = max - min || 1
-  const pct = ((value - min) / span) * 100
+  const pct = ((shown - min) / span) * 100
   return (
     <label className="relative block text-sm">
       <span className="flex justify-between">
         {label}
-        <span className="tabular-nums text-[#415062]">{value}</span>
+        <span className="tabular-nums text-[#415062]">{shown}</span>
       </span>
       {hot ? (
         <span
           className="pointer-events-none absolute top-4 z-10 -translate-x-1/2 rounded-full bg-[#9c3d55] px-2 py-0.5 text-xs text-white"
           style={{ left: `${pct}%` }}
         >
-          {value}
+          {shown}
         </span>
       ) : null}
       <input
@@ -714,17 +716,28 @@ function Slider({
         min={min}
         max={max}
         step={1}
-        value={value}
-        aria-valuetext={String(value)}
+        value={shown}
+        aria-valuetext={String(shown)}
         className="mt-1 w-full accent-[#9c3d55]"
         onPointerDown={() => setHot(true)}
-        onInput={(event) => onChange(Number(event.currentTarget.value), "drag")}
+        onInput={(event) => {
+          const next = Number(event.currentTarget.value)
+          setLive(next)
+          onChange(next, "drag")
+        }}
         onPointerUp={(event) => {
           setHot(false)
+          setLive(null)
           onChange(Number(event.currentTarget.value), "commit")
         }}
-        onKeyUp={(event) => onChange(Number(event.currentTarget.value), "commit")}
-        onBlur={() => setHot(false)}
+        onKeyUp={(event) => {
+          setLive(null)
+          onChange(Number(event.currentTarget.value), "commit")
+        }}
+        onBlur={() => {
+          setHot(false)
+          setLive(null)
+        }}
       />
     </label>
   )

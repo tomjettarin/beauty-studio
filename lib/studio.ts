@@ -49,8 +49,9 @@ export function dragField(
   height: number,
   faces: { points: Point[]; shape: FaceAdjust["shape"]; person: Uint8Array | null }[],
   strokes: Recipe["liquify"] = [],
+  stride = PREVIEW_STRIDE,
 ): { cols: number; rows: number; data: Float32Array } {
-  return warpField(width, height, faces, PREVIEW_STRIDE, scaleLiquify(strokes ?? [], width, height))
+  return warpField(width, height, faces, stride, scaleLiquify(strokes ?? [], width, height))
 }
 
 export function writeAdjust(

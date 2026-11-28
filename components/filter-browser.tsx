@@ -25,6 +25,7 @@ export function FilterBrowser({
   const favorites = useSyncExternalStore(subscribeLists, favoriteSnapshot, emptyList)
   const recent = useSyncExternalStore(subscribeLists, recentSnapshot, emptyList)
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
+  const [liveAmount, setLiveAmount] = useState<number | null>(null)
   useEffect(() => {
     const image = preview.image
     if (!image) return
@@ -92,19 +93,29 @@ export function FilterBrowser({
         <label className="block text-sm">
           <span className="flex justify-between">
             ความเข้ม
-            <span className="tabular-nums text-[#415062]">{selected.amount}</span>
+            <span className="tabular-nums text-[#415062]">{liveAmount ?? selected.amount}</span>
           </span>
           <input
             type="range"
             min={0}
             max={100}
             step={1}
-            value={selected.amount}
+            value={liveAmount ?? selected.amount}
             aria-label="ความเข้ม"
             className="mt-1 w-full accent-[#9c3d55]"
-            onInput={(event) => onAmount(Number(event.currentTarget.value), "drag")}
-            onPointerUp={(event) => onAmount(Number(event.currentTarget.value), "commit")}
-            onKeyUp={(event) => onAmount(Number(event.currentTarget.value), "commit")}
+            onInput={(event) => {
+              const next = Number(event.currentTarget.value)
+              setLiveAmount(next)
+              onAmount(next, "drag")
+            }}
+            onPointerUp={(event) => {
+              setLiveAmount(null)
+              onAmount(Number(event.currentTarget.value), "commit")
+            }}
+            onKeyUp={(event) => {
+              setLiveAmount(null)
+              onAmount(Number(event.currentTarget.value), "commit")
+            }}
           />
         </label>
       ) : null}

@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { encodeInBrowser } from "../lib/encode-browser"
-import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/composite"
+import { frameImage, prepareRaster, renderCpu, type Image, type RasterSlot, type RenderFace } from "../lib/composite"
 import { createBoxDetector, createDetector, createHairSegmenter, createSegmenter, createSkinSegmenter, listedFaces } from "../lib/detect"
 import { cubeFile, rememberLut } from "../lib/filters"
 import { stillFaces } from "../lib/still-faces"
 import { hairMaskFromResult } from "../lib/hair"
+import { drawGrade, gradeOnGpu } from "../lib/grade-gl"
 import { drawPreview } from "../lib/gl"
+import { interactivePixelSize, notePaint, noteTask, scaleShape, shapeGain } from "../lib/interactive"
 import { bitmapFromFile, isHeicFile } from "../lib/heic"
 import { fitLongEdge } from "../lib/ingest"
 import { cropKeepingFace, idCrop, identityCurve, identityFinish } from "../lib/finish"
@@ -18,7 +20,6 @@ import { zipFiles } from "../lib/zip"
 import { fadePoints, livePreviewSize, scaleAdjust, smoothPoints } from "../lib/live"
 import { applyLook, type LookId } from "../lib/looks"
 import { stickerShade } from "../lib/sticker-art"
-import { previewPixelSize } from "../lib/preview"
 import { applyStoredPreset, commit, redo, undo, upsertPreset, type History, type Preset } from "../lib/recipe"
 import { faceFade, nextDetectInterval, type Euro } from "../lib/runtime"
 import { idbStore } from "../lib/store"
@@ -34,6 +35,7 @@ import {
   writeAdjust,
 } from "../lib/studio"
 import { quietThirdPartyLogs } from "../lib/quiet"
+import type { PaintJob, PaintReply } from "../lib/paint-job"
 import { CHIN, FOREHEAD, NOSE_TIP, interocular, type Point } from "../lib/topology"
 
 quietThirdPartyLogs()
@@ -105,6 +107,7 @@ export function Shell() {
   const [target, setTarget] = useState<number | "all">("all")
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [settling, setSettling] = useState(false)
   const [tool, setTool] = useState<"pick" | "heal" | "push" | "shrink" | "expand">("pick")
   const [brushSize, setBrushSize] = useState(8)
   const [shapeTab, setShapeTab] = useState(false)
@@ -116,6 +119,8 @@ export function Shell() {
   const selectedRef = useRef(selected)
   const dragRef = useRef<LayerDrag | null>(null)
   const stageBox = useRef<HTMLDivElement>(null)
+  const pendingDraft = useRef<Recipe | null>(null)
+  const slideFrame = useRef(0)
   selectedRef.current = selected
   const [exportOpen, setExportOpen] = useState(false)
   const [lutTick, setLutTick] = useState(0)
@@ -197,6 +202,20 @@ export function Shell() {
   }, [])
 
   useEffect(() => {
+    if (typeof PerformanceObserver === "undefined") return
+    let observer: PerformanceObserver | null = null
+    try {
+      observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) noteTask(entry.duration)
+      })
+      observer.observe({ type: "longtask", buffered: true })
+    } catch {
+      return
+    }
+    return () => observer?.disconnect()
+  }, [])
+
+  useEffect(() => {
     const current = loaded
     const canvas = canvasRef.current
     if (stream || !current || !canvas) return
@@ -212,7 +231,7 @@ export function Shell() {
         : comparing
           ? framedOriginal(draft)
           : draft
-      paint(canvas, glRef.current, current, shown, dragging && !comparing)
+      paint(canvas, glRef.current, stageBox.current, current, shown, dragging && !comparing, setSettling, !comparing)
     })
     return () => {
       cancel = true
@@ -248,6 +267,13 @@ export function Shell() {
     cameraError,
   })
 
+  function paintDraft(recipe: Recipe) {
+    const photo = loadedRef.current
+    const canvas = canvasRef.current
+    if (!photo || !canvas || stream || comparing) return
+    paint(canvas, glRef.current, stageBox.current, photo, recipe, true, setSettling, false)
+  }
+
   function push(next: Recipe) {
     draftRef.current = next
     setDraft(next)
@@ -257,9 +283,21 @@ export function Shell() {
 
   function slide(next: Recipe, phase: SliderPhase) {
     draftRef.current = next
-    setDraft(next)
-    if (phase === "drag") setDragging(true)
-    else push(next)
+    if (phase === "drag") {
+      pendingDraft.current = next
+      if (slideFrame.current === 0) paintDraft(next)
+      if (slideFrame.current !== 0) return
+      slideFrame.current = requestAnimationFrame(() => {
+        slideFrame.current = 0
+        const recipe = pendingDraft.current
+        if (recipe && recipe !== next) paintDraft(recipe)
+      })
+      return
+    }
+    if (slideFrame.current !== 0) cancelAnimationFrame(slideFrame.current)
+    slideFrame.current = 0
+    pendingDraft.current = null
+    push(next)
   }
 
   async function openFile(file: File) {
@@ -756,6 +794,11 @@ export function Shell() {
                 onLayerMove={onLayerMove}
                 onLayerUp={onLayerUp}
               />
+              {settling ? (
+                <p className="pointer-events-none absolute top-3 right-3 z-20 rounded-full bg-[#1c2430]/75 px-3 py-1 text-xs text-white" role="status">
+                  กำลังเกลาภาพ
+                </p>
+              ) : null}
               {ghost ? <LayerGhost ghost={ghost} height={loaded.framed.height} /> : null}
               {selected?.kind === "sticker" ? (
                 <StickerHandles photo={loaded} recipe={draft} id={selected.id} ghost={ghost} onDown={startDrag} onMove={onLayerMove} onUp={onLayerUp} />
@@ -1125,51 +1168,204 @@ function renderFaces(photo: Loaded, recipe: Recipe): RenderFace[] {
   }))
 }
 
-function paint(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, photo: Loaded, recipe: Recipe, drag: boolean) {
-  const fit = previewPixelSize(photo.framed.width, photo.framed.height)
-  const preview = scaleImage(photo.framed, fit.width, fit.height)
-  const sx = fit.width / photo.framed.width
-  const sy = fit.height / photo.framed.height
-  const person = photo.person ? scaleMask(photo.person, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
-  const hair = photo.hair ? scaleMask(photo.hair, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
-  const skin = photo.skin ? scaleMask(photo.skin, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
+function paint(
+  canvas: HTMLCanvasElement,
+  glCanvas: HTMLCanvasElement | null,
+  stage: HTMLElement | null,
+  photo: Loaded,
+  recipe: Recipe,
+  drag: boolean,
+  onSettle: (busy: boolean) => void,
+  allowSettle: boolean,
+) {
+  const started = performance.now()
+  const view = stage ? Math.max(stage.clientWidth, stage.clientHeight) * (window.devicePixelRatio || 1) : 0
+  const fit = interactivePixelSize(photo.framed.width, photo.framed.height, view)
   const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
-  const faces = photo.faces.map((face, index) => ({
-    points: face.points.map((point) => ({ x: point.x * sx, y: point.y * sy })),
-    score: face.score,
-    person,
-    adjust: baked.faces[index] ?? identityFaceAdjust(),
-  }))
-  if (drag && glCanvas) {
-    const gl = glCanvas.getContext("webgl2")
-    if (gl) {
-      glCanvas.width = fit.width
-      glCanvas.height = fit.height
-      const source = document.createElement("canvas")
-      source.width = preview.width
-      source.height = preview.height
-      source.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(preview.rgba), preview.width, preview.height), 0, 0)
-      drawPreview(
-        gl,
-        source,
-        dragField(
-          fit.width,
-          fit.height,
-          faces.map((face) => ({ points: face.points, shape: face.adjust.shape, person: face.person })),
-          recipe.liquify,
-        ),
-        fit.width,
-        fit.height,
-      )
+  const stamp = shapeStamp(baked)
+  const gl = glCanvas?.getContext("webgl2") ?? null
+  if (drag && stamp !== heldStamp && heldGrade && heldFaces && gl && glCanvas) {
+    paintToken += 1
+    onSettle(false)
+    if (glCanvas.width !== heldGrade.width) glCanvas.width = heldGrade.width
+    if (glCanvas.height !== heldGrade.height) glCanvas.height = heldGrade.height
+    drawPreview(gl, heldGrade, gainedField(heldGrade.width, heldGrade.height, heldFaces, baked), heldGrade.width, heldGrade.height)
+    glCanvas.classList.remove("invisible")
+    notePaint("drag-shape", performance.now() - started)
+    return
+  }
+  const scaled = scaledPhoto(photo, fit.width, fit.height)
+  if (!drag && allowSettle && stamp !== heldStamp && heldGrade && needsFull(photo, fit)) {
+    heldStamp = stamp
+    rasterSlot.current = null
+    settleFull(canvas, glCanvas, photo, baked, onSettle)
+    notePaint("release", performance.now() - started)
+    return
+  }
+  const raster = prepareRaster(scaled.image, scaled.faces, baked, scaled.hair, scaled.skin, rasterSlot, true)
+  if (gl && glCanvas && gradeOnGpu(baked)) {
+    if (glCanvas.width !== fit.width) glCanvas.width = fit.width
+    if (glCanvas.height !== fit.height) glCanvas.height = fit.height
+    if (drawGrade(gl, raster, baked, fit.width, fit.height)) {
+      heldGrade = copyCanvas(glCanvas, heldGrade)
+      heldFaces = scaled.faces
+      heldStamp = stamp
+      if (!warpReady) {
+        drawPreview(gl, heldGrade, { cols: 1, rows: 1, data: new Float32Array(2) }, fit.width, fit.height)
+        warpReady = true
+      }
       glCanvas.classList.remove("invisible")
+      if (drag) {
+        paintToken += 1
+        onSettle(false)
+      } else if (allowSettle && needsFull(photo, fit)) settleFull(canvas, glCanvas, photo, baked, onSettle)
+      else onSettle(false)
+      notePaint(drag ? "drag" : "preview", performance.now() - started)
       return
     }
   }
   if (glCanvas) glCanvas.classList.add("invisible")
-  const out = renderCpu(preview, faces, baked, hair, skin)
-  canvas.width = out.width
-  canvas.height = out.height
-  canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(out.rgba), out.width, out.height), 0, 0)
+  const out = renderCpu(scaled.image, scaled.faces, baked, scaled.hair, scaled.skin, rasterSlot)
+  blit(canvas, out)
+  heldGrade = imageToCanvas(out)
+  heldFaces = scaled.faces
+  heldStamp = stamp
+  if (drag) {
+    paintToken += 1
+    onSettle(false)
+  } else if (allowSettle && needsFull(photo, fit)) settleFull(canvas, glCanvas, photo, baked, onSettle)
+  else onSettle(false)
+  notePaint(drag ? "drag-cpu" : "preview-cpu", performance.now() - started)
+}
+
+const rasterSlot: RasterSlot = { current: null }
+const scaledCache = new WeakMap<Uint8ClampedArray, { width: number; height: number; image: Image; hair: Uint8Array | null; skin: Uint8Array | null; faces: RenderFace[] }>()
+let paintToken = 0
+let heldStamp = ""
+let heldGrade: HTMLCanvasElement | null = null
+let heldFaces: RenderFace[] | null = null
+let warpReady = false
+let settleCanvas: HTMLCanvasElement | null = null
+let settleGl: HTMLCanvasElement | null = null
+let fullStarted = 0
+let painter: Worker | null = null
+
+function scaledPhoto(photo: Loaded, width: number, height: number) {
+  const hit = scaledCache.get(photo.framed.rgba)
+  if (hit && hit.width === width && hit.height === height) return hit
+  const image = scaleImage(photo.framed, width, height)
+  const sx = width / photo.framed.width
+  const sy = height / photo.framed.height
+  const person = photo.person ? scaleMask(photo.person, photo.framed.width, photo.framed.height, width, height) : null
+  const hair = photo.hair ? scaleMask(photo.hair, photo.framed.width, photo.framed.height, width, height) : null
+  const skin = photo.skin ? scaleMask(photo.skin, photo.framed.width, photo.framed.height, width, height) : null
+  const faces = photo.faces.map((face) => ({
+    points: face.points.map((point) => ({ x: point.x * sx, y: point.y * sy })),
+    score: face.score,
+    person,
+    adjust: identityFaceAdjust(),
+  }))
+  const scaled = { width, height, image, hair, skin, faces }
+  scaledCache.set(photo.framed.rgba, scaled)
+  return scaled
+}
+
+function shapeStamp(recipe: Recipe): string {
+  return JSON.stringify(recipe.faces.map((face) => face.shape)) + JSON.stringify(recipe.liquify ?? [])
+}
+
+function gainedField(width: number, height: number, faces: RenderFace[], recipe: Recipe) {
+  const stride = Math.max(8, Math.round(Math.max(width, height) / 28))
+  return dragField(
+    width,
+    height,
+    faces.map((face, index) => ({
+      points: face.points,
+      person: face.person,
+      shape: scaleShape((recipe.faces[index] ?? face.adjust).shape, shapeGain(interocular(face.points), height)),
+    })),
+    recipe.liquify,
+    stride,
+  )
+}
+
+function needsFull(photo: Loaded, fit: { width: number; height: number }): boolean {
+  return photo.framed.width !== fit.width || photo.framed.height !== fit.height
+}
+
+function settleFull(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, photo: Loaded, recipe: Recipe, onSettle: (busy: boolean) => void) {
+  const id = ++paintToken
+  fullStarted = performance.now()
+  settleCanvas = canvas
+  settleGl = glCanvas
+  onSettle(true)
+  const rgba = photo.framed.rgba.slice()
+  const job: PaintJob = {
+    id,
+    width: photo.framed.width,
+    height: photo.framed.height,
+    rgba,
+    faces: renderFaces(photo, recipe).map((face) => ({
+      points: face.points,
+      score: face.score,
+      person: face.person ? face.person.slice() : null,
+      adjust: face.adjust,
+    })),
+    recipe,
+    hair: photo.hair ? photo.hair.slice() : null,
+    skin: photo.skin ? photo.skin.slice() : null,
+  }
+  const worker = ensureWorker(onSettle)
+  if (!worker) {
+    const idle = () => {
+      if (id !== paintToken) return
+      const out = renderCpu(photo.framed, renderFaces(photo, recipe), recipe, photo.hair, photo.skin)
+      blit(canvas, out)
+      glCanvas?.classList.add("invisible")
+      onSettle(false)
+      notePaint("full", performance.now() - fullStarted)
+    }
+    if (typeof requestIdleCallback === "undefined") window.setTimeout(idle, 0)
+    else requestIdleCallback(() => idle())
+    return
+  }
+  worker.postMessage(job, [rgba.buffer])
+}
+
+function ensureWorker(onSettle: (busy: boolean) => void): Worker | null {
+  if (typeof Worker === "undefined") return null
+  if (painter) return painter
+  try {
+    painter = new Worker(new URL("../lib/paint-worker.ts", import.meta.url))
+  } catch {
+    return null
+  }
+  painter.onmessage = (event: MessageEvent<PaintReply>) => {
+    const reply = event.data
+    if (reply.id !== paintToken || !settleCanvas) return
+    blit(settleCanvas, { width: reply.width, height: reply.height, rgba: reply.rgba })
+    settleGl?.classList.add("invisible")
+    onSettle(false)
+    notePaint("full", performance.now() - fullStarted)
+  }
+  painter.onerror = () => onSettle(false)
+  return painter
+}
+
+function blit(canvas: HTMLCanvasElement, image: Image) {
+  const pixels = new Uint8ClampedArray(image.width * image.height * 4)
+  pixels.set(image.rgba)
+  canvas.width = image.width
+  canvas.height = image.height
+  canvas.getContext("2d")?.putImageData(new ImageData(pixels, image.width, image.height), 0, 0)
+}
+
+function copyCanvas(source: HTMLCanvasElement, reuse: HTMLCanvasElement | null): HTMLCanvasElement {
+  const canvas = reuse && reuse.width === source.width && reuse.height === source.height ? reuse : document.createElement("canvas")
+  if (canvas.width !== source.width) canvas.width = source.width
+  if (canvas.height !== source.height) canvas.height = source.height
+  canvas.getContext("2d")?.drawImage(source, 0, 0)
+  return canvas
 }
 
 function scaleImage(image: Image, width: number, height: number): Image {

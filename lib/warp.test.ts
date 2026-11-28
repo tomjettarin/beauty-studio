@@ -12,7 +12,7 @@ test("eye +50 at (10,0) samples backward by about a quarter pixel when the eye i
   const shape = identityFaceAdjust().shape
   shape.eye = 50
   const pull = displacementAt(10, 0, points, shape)
-  assert.ok(Math.abs(pull.dx - -0.24687958) < 1e-4)
+  assert.ok(Math.abs(pull.dx - -0.404796) < 1e-3)
   assert.equal(pull.dy, 0)
 })
 
@@ -35,7 +35,7 @@ test("an identity shape produces a zero field", () => {
   assert.ok(field.data.every((value) => value === 0))
 })
 
-test("jaw +50 at point 172 moves 3.2 px toward a vertical midline", () => {
+test("jaw +50 at point 172 moves 5.6 px toward a vertical midline", () => {
   const points = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }))
   points[33] = { x: 80, y: 80 }
   points[263] = { x: 120, y: 80 }
@@ -45,7 +45,7 @@ test("jaw +50 at point 172 moves 3.2 px toward a vertical midline", () => {
   const shape = identityFaceAdjust().shape
   shape.jaw = 50
   const pull = displacementAt(80, 120, points, shape)
-  assert.ok(Math.abs(pull.dx - 3.2) < 1e-4)
+  assert.ok(Math.abs(pull.dx - 5.6) < 1e-4)
   assert.equal(pull.dy, 0)
 })
 

@@ -52,13 +52,13 @@ test("studio limits and shape caps match the spec", () => {
     minLiveFps: 24,
   })
   assert.deepEqual(SHAPE_CAP, {
-    eye: 0.18,
-    jaw: 0.08,
-    cheek: 0.07,
-    chin: 0.06,
-    forehead: 0.05,
-    nose: 0.1,
-    lip: 0.12,
+    eye: 0.3,
+    jaw: 0.14,
+    cheek: 0.12,
+    chin: 0.1,
+    forehead: 0.08,
+    nose: 0.16,
+    lip: 0.2,
   })
 })
 

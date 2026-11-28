@@ -57,6 +57,10 @@ export function rememberLut(id: string, lut: Lut | null): void {
   if (lut) lutCache.set(id, lut)
 }
 
+export function cachedLut(id: string): Lut | null {
+  return lutCache.get(id) ?? null
+}
+
 export function cubeFile(id: string): string | null {
   return FILTER_ASSETS.find((item) => item.id === id)?.file ?? null
 }

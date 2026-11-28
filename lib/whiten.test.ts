@@ -19,6 +19,22 @@ test("whitening lifts midtones more than highlights and does not clip", () => {
   assert.ok(chroma(midOut) > chroma(mid) * 0.7)
 })
 
+test("a shared tone pulls a yellow face and a paler hand toward the same chroma", () => {
+  const face = { r: 0.62, g: 0.42, b: 0.32 }
+  const hand = { r: 0.55, g: 0.42, b: 0.36 }
+  const flat = { r: 0, g: 0, b: 0 }
+  const target = whitenPixel(face, flat, 100, 255)
+  const faceOut = whitenPixel(face, flat, 100, 255, target)
+  const handOut = whitenPixel(hand, flat, 100, 255, target)
+  const chroma = (pixel: { r: number; g: number; b: number }) => {
+    const y = luma(pixel)
+    return { r: pixel.r - y, b: pixel.b - y }
+  }
+  const gap = (a: { r: number; g: number; b: number }, b: { r: number; g: number; b: number }) => Math.hypot(chroma(a).r - chroma(b).r, chroma(a).b - chroma(b).b)
+  assert.ok(gap(faceOut, handOut) < gap(face, hand) * 0.55)
+  assert.ok(luma(faceOut) > luma(face) + 0.05)
+})
+
 test("a zero mask or zero amount leaves the pixel, and texture is added back", () => {
   const src = { r: 0.6, g: 0.45, b: 0.38 }
   assert.deepEqual(whitenPixel(src, { r: 0.04, g: -0.03, b: 0.02 }, 0, 255), src)

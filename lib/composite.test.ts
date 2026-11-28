@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { renderCpu, renderExport, renderPreview, type Image } from "./composite"
+import { renderCpu, renderExport, renderPreview, type Image, type RasterSlot } from "./composite"
 import { fillFacesIfEmpty } from "./recipe"
 import { warpField } from "./warp"
 import { emptyRecipe } from "./types"
@@ -44,6 +44,21 @@ test("an identity recipe returns every source pixel of a noisy portrait", () => 
   const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
   const out = renderCpu(source, [{ points, adjust: recipe.faces[0], score: 1, person: null }], recipe)
   assert.deepEqual(out.rgba, source.rgba)
+})
+
+test("a color slider reuses the cached warp", () => {
+  const source = noisyImage(48)
+  const points = placedFace(48)
+  const recipe = fillFacesIfEmpty(emptyRecipe(), 1)
+  const slot: RasterSlot = { current: null }
+  const face = [{ points, adjust: recipe.faces[0], score: 1, person: null }]
+  renderCpu(source, face, recipe, null, null, slot)
+  const warped = slot.current?.warped
+  const next = fillFacesIfEmpty(emptyRecipe(), 1)
+  next.faces[0].skin.smooth = 100
+  const out = renderCpu(source, face, next, null, null, slot)
+  assert.equal(slot.current?.warped, warped)
+  assert.notDeepEqual(out.rgba, source.rgba)
 })
 
 test("a rejected face score does not move pixels when only the jaw slider is set", () => {
