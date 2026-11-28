@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { encodeInBrowser } from "../lib/encode-browser"
 import { frameImage, renderCpu, type Image, type RenderFace } from "../lib/composite"
-import { createBoxDetector, createDetector, createHairSegmenter, createSegmenter, listedFaces } from "../lib/detect"
+import { createBoxDetector, createDetector, createHairSegmenter, createSegmenter, createSkinSegmenter, listedFaces } from "../lib/detect"
+import { cubeFile, rememberLut } from "../lib/filters"
 import { stillFaces } from "../lib/still-faces"
 import { hairMaskFromResult } from "../lib/hair"
 import { drawPreview } from "../lib/gl"
@@ -49,6 +50,7 @@ type Loaded = {
   faces: Detected[]
   person: Uint8Array | null
   hair: Uint8Array | null
+  skin: Uint8Array | null
 }
 
 type LayerDrag = {
@@ -83,6 +85,7 @@ export function Shell() {
   const faceFinderRef = useRef<Awaited<ReturnType<typeof createBoxDetector>> | null>(null)
   const segmenterRef = useRef<Awaited<ReturnType<typeof createSegmenter>> | null>(null)
   const hairRef = useRef<Awaited<ReturnType<typeof createHairSegmenter>> | null>(null)
+  const skinRef = useRef<Awaited<ReturnType<typeof createSkinSegmenter>> | null>(null)
   const loadedRef = useRef<Loaded | null>(null)
   const draftRef = useRef<Recipe>(emptyRecipe())
   const generation = useRef(0)
@@ -115,6 +118,7 @@ export function Shell() {
   const stageBox = useRef<HTMLDivElement>(null)
   selectedRef.current = selected
   const [exportOpen, setExportOpen] = useState(false)
+  const [lutTick, setLutTick] = useState(0)
   const [cameraError, setCameraError] = useState(false)
   const [stream, setStream] = useState<MediaStream | null>(null)
   const [live, setLive] = useState(false)
@@ -138,6 +142,12 @@ export function Shell() {
         segmenterRef.current = segmenter
         hairRef.current = hair
         try {
+          skinRef.current = await createSkinSegmenter()
+        } catch {
+          skinRef.current = null
+        }
+        if (cancel) return
+        try {
           faceFinderRef.current = await createBoxDetector("IMAGE")
         } catch {
           faceFinderRef.current = null
@@ -149,7 +159,7 @@ export function Shell() {
           const detected = await readFaces(photo.framed)
           if (cancel || detected.faces.length === 0) return
           const next = { ...draftRef.current, faces: Array.from({ length: detected.faces.length }, () => identityFaceAdjust()) }
-          const updated = { ...photo, faces: detected.faces, person: detected.person, hair: detected.hair }
+          const updated = { ...photo, faces: detected.faces, person: detected.person, hair: detected.hair, skin: detected.skin }
           loadedRef.current = updated
           draftRef.current = next
           setLoaded(updated)
@@ -208,7 +218,7 @@ export function Shell() {
       cancel = true
       cancelAnimationFrame(handle)
     }
-  }, [loaded, draft, dragging, comparing, stream, lifted])
+  }, [loaded, draft, dragging, comparing, stream, lifted, lutTick])
 
   useEffect(() => {
     if (!live || !stream) return
@@ -283,7 +293,7 @@ export function Shell() {
       await new Promise((resolve) => setTimeout(resolve, 30))
       const detected = await readFaces(framed)
       const next = fillDetected(recipe, detected.faces.length)
-      const photo = { id, original: fitted.image, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
+      const photo = { id, original: fitted.image, framed, faces: detected.faces, person: detected.person, hair: detected.hair, skin: detected.skin }
       loadedRef.current = photo
       setLoaded(photo)
       push(next)
@@ -295,9 +305,9 @@ export function Shell() {
     }
   }
 
-  async function readFaces(image: Image): Promise<{ faces: Detected[]; person: Uint8Array | null; hair: Uint8Array | null }> {
+  async function readFaces(image: Image): Promise<{ faces: Detected[]; person: Uint8Array | null; hair: Uint8Array | null; skin: Uint8Array | null }> {
     const detector = detectorRef.current
-    if (!detector) return { faces: [], person: null, hair: null }
+    if (!detector) return { faces: [], person: null, hair: null, skin: null }
     const canvas = imageToCanvas(image)
     const finder = faceFinderRef.current
     const faces = listedFaces(
@@ -313,6 +323,7 @@ export function Shell() {
     )
     let person: Uint8Array | null = null
     let hair: Uint8Array | null = null
+    let skin: Uint8Array | null = null
     const segmenter = segmenterRef.current
     const nose = faces[0]?.points[NOSE_TIP]
     if (segmenter && nose) {
@@ -329,7 +340,17 @@ export function Shell() {
       const segmented = hairSegmenter.segment(canvas)
       hair = hairMaskFromResult(image.width, image.height, segmented)
     }
-    return { faces, person, hair }
+    const skinSegmenter = skinRef.current
+    if (skinSegmenter && nose) {
+      const segmented = skinSegmenter.segment(canvas)
+      const mask = segmented.categoryMask
+      if (mask) {
+        const categories = new Uint8Array(mask.getAsUint8Array())
+        if (categories.length === image.width * image.height) skin = categories
+        mask.close()
+      }
+    }
+    return { faces, person, hair, skin }
   }
 
   async function reframe(next: Recipe) {
@@ -341,7 +362,7 @@ export function Shell() {
       const framed = frameImage(current.original, next)
       const detected = await readFaces(framed)
       if (token !== generation.current) return
-      const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
+      const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair, skin: detected.skin }
       loadedRef.current = photo
       setLoaded(photo)
       const faces = detected.faces.length === next.faces.length ? next.faces : Array.from({ length: detected.faces.length }, () => identityFaceAdjust())
@@ -402,6 +423,7 @@ export function Shell() {
       detected.faces.map((face) => ({ points: face.points, score: face.score, person: detected.person, adjust: shared })),
       recipe,
       detected.hair,
+      detected.skin,
     )
     const bytes = await encodeInBrowser(out, "image/png")
     downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/png" }), "studio.png")
@@ -791,9 +813,9 @@ export function Shell() {
             onLight={(key, value, phase) => slide({ ...draftRef.current, light: { ...draftRef.current.light, [key]: value } }, phase)}
             onBlur={(value, phase) => slide({ ...draftRef.current, backgroundBlur: value }, phase)}
             onFinish={(key, value, phase) =>
-              slide({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), [key]: value } }, phase)
+              slide({ ...draftRef.current, filter: null, finish: { ...(draftRef.current.finish ?? identityFinish()), [key]: value } }, phase)
             }
-            onFilter={(finish) => push({ ...draftRef.current, finish })}
+            onFilter={(finish) => push({ ...draftRef.current, filter: null, finish })}
             onId={(ratioW, ratioH) => {
               const photo = loadedRef.current
               if (!photo) return
@@ -846,13 +868,13 @@ export function Shell() {
             onTab={(tab) => setShapeTab(tab === "รูปหน้า")}
             onHair={(hex, amount, phase) => slide({ ...draftRef.current, hair: { hex, amount } }, phase)}
             onBorder={(id) => push({ ...draftRef.current, border: id })}
-            onLut={(id) => push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: id, cube: null } })}
+            onLut={(id) => push({ ...draftRef.current, filter: null, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: id, cube: null } })}
             onCube={(text) => {
               if (!parseCube(text)) {
                 setNotice("ไฟล์ LUT ใช้ไม่ได้")
                 return
               }
-              push({ ...draftRef.current, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: null, cube: text } })
+              push({ ...draftRef.current, filter: null, finish: { ...(draftRef.current.finish ?? identityFinish()), lut: null, cube: text } })
             }}
             onCurve={(channel, index, value, phase) => {
               const finish = draftRef.current.finish ?? identityFinish()
@@ -864,18 +886,36 @@ export function Shell() {
                 copy[index] = value
                 next[key] = copy
               }
-              slide({ ...draftRef.current, finish: { ...finish, curves: next } }, phase)
+              slide({ ...draftRef.current, filter: null, finish: { ...finish, curves: next } }, phase)
             }}
             onBand={(key: keyof ColorBands, part, value, phase) => {
               const finish = draftRef.current.finish ?? identityFinish()
               const zero = { hue: 0, sat: 0, light: 0 }
               const bands = finish.bands ?? { red: zero, yellow: zero, green: zero, cyan: zero, blue: zero, magenta: zero }
-              slide({ ...draftRef.current, finish: { ...finish, bands: { ...bands, [key]: { ...bands[key], [part]: value } } } }, phase)
+              slide({ ...draftRef.current, filter: null, finish: { ...finish, bands: { ...bands, [key]: { ...bands[key], [part]: value } } } }, phase)
             }}
             onClear={() => push({ ...draftRef.current, backgroundClear: !draftRef.current.backgroundClear, backgroundPhoto: false })}
             onPhoto={(file) => void onPhoto(file)}
             onCollage={(files, layout) => void onCollage(files, layout)}
             onSheet={() => void onSheet()}
+            preview={{ id: loaded?.id ?? null, image: loaded?.framed ?? null }}
+            onLibrary={(id, amount) => {
+              push({ ...draftRef.current, filter: { id, amount }, finish: identityFinish() })
+              const file = cubeFile(id)
+              if (!file) return
+              void fetch(`/luts/${file}`)
+                .then((response) => response.text())
+                .then((text) => {
+                  rememberLut(id, parseCube(text))
+                  setLutTick((tick) => tick + 1)
+                })
+                .catch(() => undefined)
+            }}
+            onLibraryAmount={(amount, phase) => {
+              const current = draftRef.current.filter
+              if (!current) return
+              slide({ ...draftRef.current, filter: { ...current, amount } }, phase)
+            }}
             onFont={(id) => {
               const texts = draftRef.current.texts.map((text, index) => (index === draftRef.current.texts.length - 1 ? { ...text, font: id } : text))
               push({ ...draftRef.current, texts })
@@ -913,7 +953,7 @@ export function Shell() {
     const framed = frameImage(current.original, recipe)
     const detected = await readFaces(framed)
     if (token !== generation.current) return
-    const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair }
+    const photo = { ...current, framed, faces: detected.faces, person: detected.person, hair: detected.hair, skin: detected.skin }
     loadedRef.current = photo
     setLoaded(photo)
   }
@@ -1073,7 +1113,7 @@ function sameRecipe(a: Recipe, b: Recipe): boolean {
 
 function renderStill(photo: Loaded, recipe: Recipe) {
   const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
-  return renderCpu(photo.framed, renderFaces(photo, recipe), baked, photo.hair)
+  return renderCpu(photo.framed, renderFaces(photo, recipe), baked, photo.hair, photo.skin)
 }
 
 function renderFaces(photo: Loaded, recipe: Recipe): RenderFace[] {
@@ -1092,6 +1132,7 @@ function paint(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, ph
   const sy = fit.height / photo.framed.height
   const person = photo.person ? scaleMask(photo.person, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
   const hair = photo.hair ? scaleMask(photo.hair, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
+  const skin = photo.skin ? scaleMask(photo.skin, photo.framed.width, photo.framed.height, fit.width, fit.height) : null
   const baked: Recipe = { ...recipe, frame: { turns: 0, flipX: false, crop: null } }
   const faces = photo.faces.map((face, index) => ({
     points: face.points.map((point) => ({ x: point.x * sx, y: point.y * sy })),
@@ -1125,7 +1166,7 @@ function paint(canvas: HTMLCanvasElement, glCanvas: HTMLCanvasElement | null, ph
     }
   }
   if (glCanvas) glCanvas.classList.add("invisible")
-  const out = renderCpu(preview, faces, baked, hair)
+  const out = renderCpu(preview, faces, baked, hair, skin)
   canvas.width = out.width
   canvas.height = out.height
   canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(out.rgba), out.width, out.height), 0, 0)

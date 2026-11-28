@@ -8,6 +8,7 @@ import { FILTERS, identityCurve, identityFinish } from "../lib/finish"
 import { LUTS } from "../lib/lut"
 import { HAIR_PRESETS } from "../lib/hair"
 import { identityFaceAdjust, STICKER_KINDS, type ColorBands, type FaceAdjust, type Finish, type Recipe, type Sticker, type StickerKind, type TextLayer } from "../lib/types"
+import { FilterBrowser } from "./filter-browser"
 
 export type SliderPhase = "drag" | "commit"
 
@@ -64,6 +65,9 @@ type PanelsProps = {
   onCollage: (files: File[], layout: "2" | "3" | "4" | "6") => void
   onSheet: () => void
   onFont: (id: string) => void
+  preview: { id: string | null; image: { width: number; height: number; rgba: Uint8ClampedArray } | null }
+  onLibrary: (id: string, amount: number) => void
+  onLibraryAmount: (amount: number, phase: SliderPhase) => void
 }
 
 const TABS = ["ลุค", "ผิว", "รูปหน้า", "เมคอัพ", "ฟิลเตอร์", "ปรับแสง", "ฉากหลัง", "ข้อความ", "สติกเกอร์", "กรอบ", "ครอป"] as const
@@ -113,6 +117,7 @@ export function Panels(props: PanelsProps) {
             <Slider label="ความเนียน" min={0} max={100} value={face.skin.smooth} onChange={(value, phase) => props.onSkin("smooth", value, phase)} />
             <Slider label="เท็กซ์เจอร์" min={0} max={100} value={face.skin.texture} onChange={(value, phase) => props.onSkin("texture", value, phase)} />
             <Slider label="ผิวสม่ำเสมอ" min={0} max={100} value={face.skin.even} onChange={(value, phase) => props.onSkin("even", value, phase)} />
+            <Slider label="ผิวขาว" min={0} max={100} value={face.skin.whiten ?? 0} onChange={(value, phase) => props.onSkin("whiten", value, phase)} />
           </fieldset>
         ) : null}
         {tab === "รูปหน้า" ? <ShapePanel face={face} locked={locked} {...props} /> : null}
@@ -247,6 +252,8 @@ function FinishPanel(props: PanelsProps) {
   const adjust = finish.bands?.[band] ?? { hue: 0, sat: 0, light: 0 }
   return (
     <div className="space-y-3">
+      <FilterBrowser preview={props.preview} selected={props.recipe.filter ?? null} onPick={props.onLibrary} onAmount={props.onLibraryAmount} />
+      <p className="text-sm text-[#415062]">ปรับเอง</p>
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((filter) => (
           <button key={filter.id} type="button" className={chip} onClick={() => props.onFilter(filter.finish)}>
